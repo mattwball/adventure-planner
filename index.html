@@ -24,6 +24,15 @@
       display: flex; align-items: center; justify-content: center;
       box-shadow: 0 2px 6px rgba(0,0,0,.45);
     }
+    @keyframes pp-pop { 0% { transform: scale(.6); opacity: 0; } 70% { transform: scale(1.08); } 100% { transform: scale(1); opacity: 1; } }
+    .pp-pop { animation: pp-pop .45s ease-out; }
+    @keyframes pp-fall { 0% { transform: translateY(-10vh) rotate(0deg); opacity: 1; } 100% { transform: translateY(110vh) rotate(540deg); opacity: .9; } }
+    .pp-confetti { position: fixed; top: 0; font-size: 26px; pointer-events: none; z-index: 60; animation: pp-fall 2.8s linear forwards; }
+    @media print {
+      body { background: #fff !important; color: #000 !important; }
+      .pp-print-page { break-after: page; page-break-after: always; }
+      .pp-print-page:last-child { break-after: auto; page-break-after: auto; }
+    }
   </style>
 </head>
 
@@ -495,7 +504,7 @@
           add(W, 'Beanie & Gloves');
         }
         if (w.isFreezing) {
-          add(W, 'Thermal Base Layers (top & bottom)', lowNote);
+          add(W, 'Long Johns (top & bottom)', lowNote);
           add(W, 'Warm Wool Socks');
         }
         if (w.hasSnow) {
@@ -519,7 +528,7 @@
         if (has('biking')) {
           add(A, 'Bike Helmet');
           add(A, 'Bike Gloves');
-          add(A, 'Diaper Pants', 'Mountain biking padded underwear');
+          add(A, 'Padded Bike Shorts', 'Wear these under your shorts when you ride');
         }
         if (has('swimming')) {
           add(A, 'Swimsuit');
@@ -591,7 +600,339 @@
       }
     };
 
-    function App() {
+    // ===================== KID PACKING HELPERS =====================
+
+    // The same item can carry a count ("3x T-Shirts"); notes about it are kept by its plain name
+    const itemKey = (text = '') => text.toLowerCase().replace(/^\d+x\s+/, '').replace(/\s+/g, ' ').trim();
+
+    // Items a kid shouldn't pack alone. Anything ending in "?" is a judgement call, so it goes to a parent too.
+    // Parents can switch any item either way, and the choice is remembered.
+    const PARENT_DEFAULTS = new Set(['personal medications', 'card with parent names & phone #']);
+    const defaultParentItem = (text = '') => text.trim().endsWith('?') || PARENT_DEFAULTS.has(itemKey(text));
+
+    // Friendlier section names for the kid view
+    const KID_CATEGORY_LABEL = {
+      'Clothing & Apparel': 'Clothes',
+      'Activity Gear': 'Gear',
+      'Weather & Climate Essentials': 'Weather Stuff',
+      'Toiletries & Personal Care': 'Bathroom Bag',
+      'General & Logistics': 'Other Stuff'
+    };
+
+    // A picture for each item, so younger kids can follow the list without reading every word
+    const EMOJI_RULES = [
+      [/sock/, '🧦'], [/underwear/, '🩲'], [/sleepwear|pajama|pj/, '😴'], [/swimsuit|swim suit/, '🩱'],
+      [/goggle/, '🥽'], [/towel/, '🏖️'], [/long johns|base layer|thermal/, '🧣'], [/shorts/, '🩳'],
+      [/pants|jeans/, '👖'], [/shirt|tee|rash guard/, '👕'], [/rain jacket|rain gear/, '☔'], [/jacket|hoodie|layer|windbreaker|fleece/, '🧥'],
+      [/beanie|gloves|mittens/, '🧤'], [/sunglasses/, '🕶️'], [/\bhat\b|\bcap\b/, '🧢'], [/water shoes|sandals/, '🩴'],
+      [/boots/, '🥾'], [/shoes|sneakers|spikes/, '👟'], [/backpack|bag\b/, '🎒'], [/water bottle|water/, '💧'],
+      [/snack/, '🍎'], [/helmet/, '⛑️'], [/sleeping bag/, '🛌'], [/pillow/, '🛏️'], [/headlamp|flashlight|lantern/, '🔦'],
+      [/toothbrush|toothpaste|floss/, '🪥'], [/hairbrush|comb/, '💇'], [/lip balm/, '💋'], [/sunscreen|lotion/, '🧴'],
+      [/medication|medicine|meds/, '💊'], [/first aid|bandaid/, '🩹'], [/book|cards|toy|game/, '📚'], [/stuffy|comfort/, '🧸'],
+      [/phone #|parent names/, '📇'], [/snow/, '❄️'], [/bike/, '🚲'], [/tent/, '⛺'], [/hygiene/, '🌸'],
+      [/cooling|neck gaiter/, '🧊'], [/clothes|change/, '👚'], [/charger|cable|power/, '🔌']
+    ];
+    const emojiFor = (text = '') => {
+      const t = text.toLowerCase();
+      const hit = EMOJI_RULES.find(([re]) => re.test(t));
+      return hit ? hit[1] : '📦';
+    };
+
+    // --- KID LINKS ---
+    // A kid link carries that kid's list inside the web address, so it opens on any phone or tablet with no account.
+    // The list is compressed so the link stays short enough to text.
+    const toB64Url = (bytes) => {
+      let bin = '';
+      bytes.forEach(b => { bin += String.fromCharCode(b); });
+      return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    };
+    const fromB64Url = (str) => {
+      const bin = atob(str.replace(/-/g, '+').replace(/_/g, '/'));
+      return Uint8Array.from(bin, c => c.charCodeAt(0));
+    };
+    const encodePayload = async (obj) => {
+      const bytes = new TextEncoder().encode(JSON.stringify(obj));
+      if (window.CompressionStream) {
+        const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+        return 'z' + toB64Url(new Uint8Array(await new Response(stream).arrayBuffer()));
+      }
+      return 'j' + toB64Url(bytes);
+    };
+    const decodePayload = async (str) => {
+      const bytes = fromB64Url(str.slice(1));
+      if (str[0] === 'z') {
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        return JSON.parse(new TextDecoder().decode(await new Response(stream).arrayBuffer()));
+      }
+      return JSON.parse(new TextDecoder().decode(bytes));
+    };
+    const appUrl = () => `${window.location.origin}${window.location.pathname}`;
+
+    // Share with the phone's share sheet when there is one, otherwise copy the link
+    const shareLink = async ({url, title, text}) => {
+      if (navigator.share) {
+        try {
+          await navigator.share({title, text, url});
+          return 'shared';
+        } catch (e) {
+          if (e && e.name === 'AbortError') return 'cancelled';
+        }
+      }
+      try {
+        await navigator.clipboard.writeText(url);
+        return 'copied';
+      } catch (e) {
+        window.prompt('Copy this link:', url);
+        return 'copied';
+      }
+    };
+
+    // Read an item aloud (helps kids who are still learning to read)
+    const canSpeak = typeof window !== 'undefined' && 'speechSynthesis' in window;
+    const speak = (text) => {
+      if (!canSpeak) return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text.replace(/^(\d+)x\s+/, '$1 ').replace(/\?$/, ''));
+      u.rate = 0.9;
+      window.speechSynthesis.speak(u);
+    };
+
+    const Confetti = () => {
+      const bits = useMemo(() => Array.from({length: 26}, (_, i) => ({
+        left: Math.random() * 100,
+        delay: Math.random() * 0.8,
+        emoji: ['🎉', '⭐', '🎊', '✨', '🏕️'][i % 5]
+      })), []);
+      return bits.map((b, i) => (
+        <span key={i} className="pp-confetti" style={{left: `${b.left}vw`, animationDelay: `${b.delay}s`}}>{b.emoji}</span>
+      ));
+    };
+
+    // One row on the kid checklist: big tap target, picture, where it's kept, and a read-aloud button
+    const KidRow = ({item, isChecked, onToggle}) => (
+      <div className={`flex items-stretch gap-2 rounded-2xl border-2 transition-all ${isChecked ? 'bg-emerald-950/40 border-emerald-800/60' : 'bg-slate-800 border-slate-600'}`}>
+        <button
+          type="button"
+          onClick={() => onToggle(item.id)}
+          className="flex-1 flex items-center gap-4 p-4 text-left"
+        >
+          <span className={`text-4xl leading-none ${isChecked ? 'opacity-50' : ''}`}>{emojiFor(item.text)}</span>
+          <span className="flex-1 min-w-0">
+            <span className={`block text-lg font-bold ${isChecked ? 'text-slate-500 line-through' : 'text-white'}`}>{item.text.replace(/\?$/, '')}</span>
+            {item.where && <span className="block text-sm text-amber-300 mt-0.5">📍 {item.where}</span>}
+            {item.note && <span className="block text-xs text-slate-400 mt-0.5">{item.note}</span>}
+          </span>
+          <span className={`w-10 h-10 shrink-0 rounded-full border-4 flex items-center justify-center text-xl font-black ${isChecked ? 'bg-emerald-500 border-emerald-500 text-slate-950 pp-pop' : 'border-slate-500'}`}>
+            {isChecked ? '✓' : ''}
+          </span>
+        </button>
+        {canSpeak && (
+          <button type="button" onClick={() => speak(item.text)} title="Read it to me" className="px-3 text-2xl text-slate-400 hover:text-white border-l border-slate-700">🔊</button>
+        )}
+      </div>
+    );
+
+    // --- KID VIEW ---
+    // A simple, big-button checklist for one kid. Used on the parent's device ("Hand to ...") and from a kid link.
+    // items: [{id, text, note, category, parent, where}]
+    const KidView = ({name, photo, trip, items, checked, onToggle, onExit, onSend, sendState, linkMode}) => {
+      const [showPacked, setShowPacked] = useState(true);
+      const kidItems = items.filter(i => !i.parent);
+      const parentItems = items.filter(i => i.parent);
+      const done = kidItems.filter(i => checked[i.id]).length;
+      const total = kidItems.length;
+      const pct = total ? Math.round((done / total) * 100) : 0;
+      const allDone = total > 0 && done === total;
+      const [celebrate, setCelebrate] = useState(false);
+      const wasDone = React.useRef(allDone);
+
+      useEffect(() => {
+        if (allDone && !wasDone.current) {
+          wasDone.current = true;
+          setCelebrate(true);
+          const t = setTimeout(() => setCelebrate(false), 3500);
+          return () => clearTimeout(t);
+        }
+        if (!allDone) wasDone.current = false;
+      }, [allDone]);
+
+      useEffect(() => { window.scrollTo(0, 0); }, []);
+
+      const cats = [];
+      CATEGORY_ORDER.concat(Array.from(new Set(kidItems.map(i => i.category))).filter(c => !CATEGORY_ORDER.includes(c))).forEach(c => {
+        const list = kidItems.filter(i => i.category === c);
+        if (list.length) cats.push([c, list]);
+      });
+
+      return (
+        <div className="min-h-screen bg-slate-900 text-slate-100 pb-28">
+          {celebrate && <Confetti />}
+          <header className="sticky top-0 z-40 bg-slate-900/95 backdrop-blur border-b border-slate-800">
+            <div className="max-w-2xl mx-auto px-4 py-3 flex items-center gap-3">
+              <div className="w-14 h-14 rounded-full overflow-hidden bg-slate-700 flex items-center justify-center text-2xl font-bold shrink-0 ring-2 ring-emerald-400">
+                {photo ? <img src={photo} alt={name} className="w-full h-full object-cover" /> : name[0]}
+              </div>
+              <div className="flex-1 min-w-0">
+                <h1 className="text-2xl font-extrabold text-white truncate">{name}'s List</h1>
+                <p className="text-xs text-slate-400 truncate">
+                  {trip.nights} night{trip.nights === 1 ? '' : 's'}{trip.startDate ? ` · leaving ${shortDate(trip.startDate)}` : ''}{trip.stops?.length ? ` · ${trip.stops.join(', ')}` : ''}
+                </p>
+              </div>
+              {onExit && (
+                <button type="button" onClick={onExit} className="text-xs text-slate-400 border border-slate-700 rounded-lg px-2.5 py-1.5 shrink-0">Parent view</button>
+              )}
+            </div>
+            <div className="max-w-2xl mx-auto px-4 pb-3">
+              <div className="flex justify-between text-sm font-bold mb-1">
+                <span className="text-slate-300">{allDone ? 'All packed! 🎉' : `${done} of ${total} packed`}</span>
+                <span className="text-emerald-400">{pct}%</span>
+              </div>
+              <div className="w-full bg-slate-800 rounded-full h-4 border border-slate-700 overflow-hidden">
+                <div className="bg-gradient-to-r from-emerald-500 to-teal-400 h-full rounded-full transition-all duration-500" style={{width: `${pct}%`}} />
+              </div>
+            </div>
+          </header>
+
+          <main className="max-w-2xl mx-auto px-4 pt-5 space-y-7">
+            {allDone && (
+              <div className="pp-pop rounded-2xl bg-emerald-500 text-slate-950 p-5 text-center space-y-1">
+                <p className="text-3xl">🎉</p>
+                <p className="text-xl font-extrabold">You packed everything!</p>
+                <p className="text-sm font-semibold">{parentItems.some(i => !checked[i.id]) ? 'Now ask Mom or Dad for the last few things below, then show them your bag.' : 'Go show Mom or Dad your bag.'}</p>
+              </div>
+            )}
+
+            {total === 0 && parentItems.length === 0 && <p className="text-slate-400 text-center">Nothing on this list yet.</p>}
+
+            {cats.map(([cat, list]) => {
+              const shown = showPacked ? list : list.filter(i => !checked[i.id]);
+              const ordered = [...shown.filter(i => !checked[i.id]), ...shown.filter(i => checked[i.id])];
+              if (ordered.length === 0) return null;
+              return (
+                <section key={cat} className="space-y-3">
+                  <h2 className="text-sm font-bold uppercase tracking-wider text-slate-400">{KID_CATEGORY_LABEL[cat] || cat}</h2>
+                  {ordered.map(item => <KidRow key={item.id} item={item} isChecked={!!checked[item.id]} onToggle={onToggle} />)}
+                </section>
+              );
+            })}
+
+            {parentItems.length > 0 && (
+              <section className="space-y-3 rounded-2xl border-2 border-dashed border-amber-600/60 p-4">
+                <h2 className="text-lg font-extrabold text-amber-300">🙋 Ask Mom or Dad</h2>
+                <p className="text-sm text-slate-300 -mt-2">A grown-up helps with these. Tick them once they're in your bag.</p>
+                {parentItems.map(item => <KidRow key={item.id} item={item} isChecked={!!checked[item.id]} onToggle={onToggle} />)}
+              </section>
+            )}
+
+            <div className="flex flex-col items-center gap-3 pt-2">
+              {done > 0 && (
+                <button type="button" onClick={() => setShowPacked(s => !s)} className="text-sm text-slate-400 underline">
+                  {showPacked ? 'Hide things I packed' : `Show things I packed (${done})`}
+                </button>
+              )}
+              {linkMode && (
+                <p className="text-xs text-slate-500 text-center max-w-sm">Your ticks are saved on this phone or tablet. If Mom or Dad changes your list, they'll send you a new link.</p>
+              )}
+            </div>
+          </main>
+
+          {onSend && (
+            <div className="fixed bottom-0 inset-x-0 bg-slate-900/95 border-t border-slate-800 p-3 z-40">
+              <div className="max-w-2xl mx-auto">
+                <button type="button" onClick={onSend} className={`w-full py-3.5 rounded-xl font-extrabold text-base ${allDone ? 'bg-emerald-500 text-slate-950' : 'bg-slate-700 text-slate-100'}`}>
+                  {sendState === 'copied' ? 'Link copied! Paste it in a text to Mom or Dad' : sendState === 'shared' ? 'Sent! 👍' : allDone ? 'Tell Mom or Dad I\'m done 📨' : 'Send my progress to Mom or Dad'}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    // Opens from a kid link (#k=...). Works on any device; ticks are kept on that device.
+    const KidLinkApp = ({code}) => {
+      const [data, setData] = useState(null);
+      const [error, setError] = useState(false);
+      const [checked, setChecked] = useState({});
+      const [sendState, setSendState] = useState(null);
+
+      useEffect(() => {
+        decodePayload(code).then(d => {
+          if (!d || !Array.isArray(d.i)) throw new Error('Bad list');
+          setData(d);
+          setChecked(loadStored(`pocketpath_kid_${d.t}_${d.p}`, {}));
+        }).catch(() => setError(true));
+      }, [code]);
+
+      useEffect(() => {
+        if (!data) return;
+        try {
+          localStorage.setItem(`pocketpath_kid_${data.t}_${data.p}`, JSON.stringify(checked));
+        } catch (e) { /* storage full or blocked: ticks just won't survive a reload */ }
+      }, [checked, data]);
+
+      if (error) {
+        return (
+          <div className="min-h-screen flex items-center justify-center p-6 text-center">
+            <div className="space-y-3">
+              <p className="text-4xl">🤔</p>
+              <p className="text-lg font-bold">This list link didn't open.</p>
+              <p className="text-sm text-slate-400">Ask Mom or Dad to send it again.</p>
+            </div>
+          </div>
+        );
+      }
+      if (!data) return <div className="min-h-screen flex items-center justify-center text-slate-400">Opening your list...</div>;
+
+      const items = data.i.map(([id, text, note, cat, parent, where]) => ({
+        id, text, note: note || undefined, category: typeof cat === 'number' ? CATEGORY_ORDER[cat] : cat, parent: !!parent, where: where || undefined
+      }));
+
+      const send = async () => {
+        const ids = items.filter(i => checked[i.id]).map(i => i.id);
+        const doneCode = await encodePayload({v: 1, t: data.t, p: data.p, n: data.n, c: ids});
+        const kidItems = items.filter(i => !i.parent);
+        const kidDone = kidItems.filter(i => checked[i.id]).length;
+        const result = await shareLink({
+          url: `${appUrl()}#done=${doneCode}`,
+          title: `${data.n}'s packing`,
+          text: kidDone === kidItems.length ? `${data.n} finished packing! Tap to see the list.` : `${data.n} has packed ${kidDone} of ${kidItems.length} things.`
+        });
+        if (result !== 'cancelled') {
+          setSendState(result);
+          setTimeout(() => setSendState(null), 4000);
+        }
+      };
+
+      return (
+        <KidView
+          name={data.n}
+          photo={null}
+          trip={{nights: data.ni, startDate: data.s, stops: data.st}}
+          items={items}
+          checked={checked}
+          onToggle={(id) => setChecked(prev => ({...prev, [id]: !prev[id]}))}
+          onSend={send}
+          sendState={sendState}
+          linkMode
+        />
+      );
+    };
+
+    // Routes between the parent app and a kid link
+    const Root = () => {
+      const readHash = () => window.location.hash || '';
+      const [hash, setHash] = useState(readHash);
+      useEffect(() => {
+        const onChange = () => setHash(readHash());
+        window.addEventListener('hashchange', onChange);
+        return () => window.removeEventListener('hashchange', onChange);
+      }, []);
+      if (hash.startsWith('#k=')) return <KidLinkApp key={hash} code={hash.slice(3)} />;
+      return <App hash={hash} />;
+    };
+
+    function App({hash = ''}) {
       // --- FORM STATE (kept on this device so a reload doesn't lose the trip) ---
       const storedForm = useMemo(() => loadStored('pocketpath_form', {}), []);
       const [startDate, setStartDate] = useState(() => storedForm.startDate || localToday());
@@ -665,6 +1006,12 @@
       const [listTrip, setListTrip] = useState(() => loadStored('pocketpath_list_trip', null));
       const [newItemText, setNewItemText] = useState({});
       const [savingItemId, setSavingItemId] = useState(null);
+      const [editingItemId, setEditingItemId] = useState(null);
+      // Notes kept across trips: where each item lives at home, and which items a parent packs
+      // {where: {itemKey: 'Garage bin'}, parent: {profileId: {itemKey: true|false}}}
+      const [itemPrefs, setItemPrefs] = useState(() => loadStored('pocketpath_item_prefs', {where: {}, parent: {}}));
+      const [shareNote, setShareNote] = useState('');
+      const [kidUpdate, setKidUpdate] = useState(null); // message after a kid sends their progress back
       const [copiedNotification, setCopiedNotification] = useState(false);
 
       useEffect(() => {
@@ -674,10 +1021,11 @@
           localStorage.setItem('pocketpath_saved_items', JSON.stringify(savedItems));
           localStorage.setItem('pocketpath_weather', JSON.stringify(weatherData));
           localStorage.setItem('pocketpath_list_trip', JSON.stringify(listTrip));
+          localStorage.setItem('pocketpath_item_prefs', JSON.stringify(itemPrefs));
         } catch (e) {
           console.error('Could not save lists', e);
         }
-      }, [lists, checkedItems, savedItems, weatherData, listTrip]);
+      }, [lists, checkedItems, savedItems, weatherData, listTrip, itemPrefs]);
 
       // Details of the trip the lists belong to (older saved lists fall back to the form)
       const tripForLists = listTrip || {startDate, locations, activities: selectedActivities};
@@ -789,7 +1137,7 @@
           return next;
         });
         setLists(newLists);
-        setListTrip({startDate, locations: activeLocations, activities: selectedActivities});
+        setListTrip({id: `t${Date.now().toString(36)}`, startDate, locations: activeLocations, activities: selectedActivities});
         setLoadingWeather(false);
 
         setTimeout(() => {
@@ -814,6 +1162,110 @@
       const progress = progressFor(personId);
       const weatherSummary = useMemo(() => summarizeWeather(weatherData), [weatherData]);
 
+      // --- KID PACKING ---
+      const tripId = tripForLists.id || 'legacy';
+      const whereFor = (item) => itemPrefs.where?.[itemKey(item.text)] || '';
+      const isParentItem = (pid, item) => {
+        const override = itemPrefs.parent?.[pid]?.[itemKey(item.text)];
+        return override !== undefined ? override : defaultParentItem(item.text);
+      };
+      const setWhere = (item, where) => {
+        const key = itemKey(item.text);
+        setItemPrefs(prev => {
+          const nextWhere = {...(prev.where || {})};
+          if (where.trim()) nextWhere[key] = where.trim(); else delete nextWhere[key];
+          return {...prev, where: nextWhere};
+        });
+      };
+      const setParentItem = (pid, item, value) => {
+        const key = itemKey(item.text);
+        setItemPrefs(prev => ({...prev, parent: {...(prev.parent || {}), [pid]: {...(prev.parent?.[pid] || {}), [key]: value}}}));
+      };
+
+      // One kid's list in the shape the kid view uses
+      const kidItemsFor = (pid) => {
+        const list = lists?.[pid] || {};
+        return Object.entries(list).flatMap(([category, items]) => items.map(item => ({
+          id: item.id, text: item.text, note: item.note, category, parent: isParentItem(pid, item), where: whereFor(item)
+        })));
+      };
+      const tripSummary = {nights: tripNights, startDate: tripForLists.startDate, stops: tripForLists.locations.map(l => l.name)};
+
+      const kidLinkFor = async (pid) => {
+        const p = FAMILY.find(f => f.id === pid);
+        const items = kidItemsFor(pid).map(i => {
+          const cat = CATEGORY_ORDER.indexOf(i.category);
+          return [i.id, i.text, i.note || '', cat >= 0 ? cat : i.category, i.parent ? 1 : 0, i.where || ''];
+        });
+        const code = await encodePayload({
+          v: 1, t: tripId, p: pid, n: p.name, s: tripSummary.startDate, ni: tripSummary.nights, st: tripSummary.stops, i: items
+        });
+        return `${appUrl()}#k=${code}`;
+      };
+
+      const sendKidLink = async (pid) => {
+        const p = FAMILY.find(f => f.id === pid);
+        const url = await kidLinkFor(pid);
+        const result = await shareLink({url, title: `${p.name}'s packing list`, text: `${p.name}, here's your packing list! Tick things off as you pack them.`});
+        if (result === 'cancelled') return;
+        setShareNote(result === 'copied' ? `${p.name}'s link is copied. Paste it in a text to ${p.name}.` : `${p.name}'s list is on its way.`);
+        setTimeout(() => setShareNote(''), 5000);
+      };
+
+      const printLists = () => {
+        setTimeout(() => window.print(), 50);
+      };
+
+      // A kid sent their progress back (#done=...): add their ticks to this device's list
+      useEffect(() => {
+        if (!hash.startsWith('#done=')) return;
+        decodePayload(hash.slice(6)).then(d => {
+          const p = FAMILY.find(f => f.id === d.p);
+          const list = lists?.[d.p];
+          if (!p || !list || d.t !== tripId) {
+            setKidUpdate({tone: 'warn', text: `${d.n || 'This'}'s progress is for a different list than the one on this device, so nothing changed. Send them a new link from this list.`});
+          } else {
+            const ids = new Set(Object.values(list).flat().map(i => i.id));
+            const ticks = (d.c || []).filter(id => ids.has(id));
+            setCheckedItems(prev => {
+              const mine = {...(prev[d.p] || {})};
+              ticks.forEach(id => { mine[id] = true; });
+              return {...prev, [d.p]: mine};
+            });
+            const kidTotal = kidItemsFor(d.p).filter(i => !i.parent).length;
+            const kidTicked = kidItemsFor(d.p).filter(i => !i.parent && ticks.includes(i.id)).length;
+            setPersonId(d.p);
+            setKidUpdate({tone: 'good', text: kidTicked >= kidTotal ? `${p.name} finished packing! Their ticks are on the list below.` : `${p.name} has packed ${kidTicked} of ${kidTotal} things. Their ticks are on the list below.`});
+          }
+        }).catch(() => setKidUpdate({tone: 'warn', text: 'That progress link didn\'t open. Ask them to send it again.'}))
+          .finally(() => {
+            history.replaceState(null, '', appUrl());
+            window.dispatchEvent(new HashChangeEvent('hashchange'));
+            setTimeout(() => document.getElementById('packing-results-section')?.scrollIntoView({behavior: 'smooth'}), 200);
+          });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [hash]);
+
+      // "Hand to Leon": show Leon's kid view on this device. Ticks go straight onto the family list.
+      const kidRoute = hash.startsWith('#kid/') ? FAMILY.find(f => f.id === hash.slice(5)) : null;
+      if (kidRoute && lists?.[kidRoute.id]) {
+        return (
+          <KidView
+            name={kidRoute.name}
+            photo={photos[kidRoute.id]}
+            trip={tripSummary}
+            items={kidItemsFor(kidRoute.id)}
+            checked={checkedItems[kidRoute.id] || {}}
+            onToggle={(id) => setCheckedItems(prev => ({...prev, [kidRoute.id]: {...(prev[kidRoute.id] || {}), [id]: !(prev[kidRoute.id] || {})[id]}}))}
+            onExit={() => {
+              setPersonId(kidRoute.id);
+              window.location.hash = '';
+              setTimeout(() => document.getElementById('packing-results-section')?.scrollIntoView(), 100);
+            }}
+          />
+        );
+      }
+
       const copyToClipboard = () => {
         if (!currentList) return;
         let textOutput = `🏕️ ${person.name.toUpperCase()}'S PACKING LIST\nTrip: ${tripNights} night${tripNights === 1 ? '' : 's'} starting ${shortDate(tripForLists.startDate)}\nStops: ${tripForLists.locations.map(l => `${l.name} (${l.nights}n)`).join(', ')}\n\n`;
@@ -832,7 +1284,8 @@
       };
 
       return (
-        <div className="min-h-screen bg-slate-900 text-slate-100 font-sans pb-16">
+        <>
+        <div className="min-h-screen bg-slate-900 text-slate-100 font-sans pb-16 print:hidden">
           <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-50">
             <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
               <div className="flex items-center gap-3">
@@ -1060,6 +1513,12 @@
 
             {lists && (
               <section id="packing-results-section" className="space-y-6 pt-4 border-t border-slate-800">
+                {kidUpdate && (
+                  <div className={`flex items-start justify-between gap-3 rounded-xl px-4 py-3 text-sm font-semibold border ${kidUpdate.tone === 'good' ? 'bg-emerald-950/60 border-emerald-700 text-emerald-200' : 'bg-amber-950/50 border-amber-700 text-amber-200'}`}>
+                    <span>{kidUpdate.text}</span>
+                    <button type="button" onClick={() => setKidUpdate(null)} className="text-slate-400 hover:text-white shrink-0" title="Dismiss">✕</button>
+                  </div>
+                )}
                 {/* Name tabs: tap a name to switch whose list you see */}
                 <div className="grid grid-cols-4 gap-2">
                   {PROFILES.map(p => {
@@ -1069,7 +1528,7 @@
                       <button
                         key={p.id}
                         type="button"
-                        onClick={() => { setPersonId(p.id); setSavingItemId(null); }}
+                        onClick={() => { setPersonId(p.id); setSavingItemId(null); setEditingItemId(null); }}
                         className={`flex flex-col items-center gap-1 py-2 px-1 rounded-xl border transition-all ${isSelected ? 'bg-emerald-500/20 border-emerald-500' : 'bg-slate-800/60 border-slate-700'}`}
                       >
                         <div className="w-10 h-10 rounded-full overflow-hidden bg-slate-700 flex items-center justify-center text-base font-bold text-slate-200">
@@ -1090,14 +1549,57 @@
                       <Icon name="ShoppingBag" className="w-5 h-5 text-emerald-400" />
                       {person.shared ? 'Family Gear (shared)' : `${person.name}'s Packing List`}
                     </h3>
-                    <button
-                      onClick={copyToClipboard}
-                      className="bg-slate-700 hover:bg-slate-600 text-slate-200 px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5"
-                    >
-                      <Icon name="Copy" className="w-4 h-4" />
-                      {copiedNotification ? 'Copied!' : 'Copy List'}
-                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={copyToClipboard}
+                        className="bg-slate-700 hover:bg-slate-600 text-slate-200 px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5"
+                      >
+                        <Icon name="Copy" className="w-4 h-4" />
+                        {copiedNotification ? 'Copied!' : 'Copy List'}
+                      </button>
+                      <button
+                        onClick={printLists}
+                        title="Print a checklist page for each person"
+                        className="bg-slate-700 hover:bg-slate-600 text-slate-200 px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5"
+                      >
+                        <Icon name="Printer" className="w-4 h-4" />
+                        Print
+                      </button>
+                    </div>
                   </div>
+
+                  {!person.shared && (
+                    <div className="rounded-xl bg-emerald-950/30 border border-emerald-800/60 p-4 space-y-3">
+                      <div>
+                        <p className="text-sm font-bold text-emerald-200">Let {person.name} pack on their own</p>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          {person.name} gets big checkboxes, a picture for each item, where things are kept, and a read-aloud button. Items marked "Parent packs" show up as "Ask Mom or Dad".
+                        </p>
+                      </div>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <button
+                          type="button"
+                          onClick={() => { window.location.hash = `#kid/${person.id}`; }}
+                          className="flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2"
+                        >
+                          <Icon name="Smartphone" fallback="Tablet" className="w-4 h-4" />
+                          Hand this device to {person.name}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => sendKidLink(person.id)}
+                          className="flex-1 bg-slate-700 hover:bg-slate-600 text-slate-100 font-bold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2"
+                        >
+                          <Icon name="Send" className="w-4 h-4" />
+                          Send {person.name} their list
+                        </button>
+                      </div>
+                      {shareNote && <p className="text-xs font-semibold text-emerald-300">{shareNote}</p>}
+                      <p className="text-[11px] text-slate-500">
+                        A sent list opens on {person.name}'s own phone or tablet. When they're done they tap "Tell Mom or Dad", and opening that link here adds their ticks to this list. If you change the list later, send a new one.
+                      </p>
+                    </div>
+                  )}
 
                   {weatherSummary.missing.length > 0 && (
                     <p className="text-xs text-amber-300 bg-amber-950/40 border border-amber-800/60 rounded-lg px-3 py-2">
@@ -1149,6 +1651,12 @@
                                       {item.note && !item.savedId && (
                                         <span className="block text-[11px] text-slate-500">{item.note}</span>
                                       )}
+                                      {(whereFor(item) || (!person.shared && isParentItem(personId, item))) && (
+                                        <span className="flex flex-wrap gap-1.5 mt-1">
+                                          {whereFor(item) && <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-950/60 text-amber-200">📍 {whereFor(item)}</span>}
+                                          {!person.shared && isParentItem(personId, item) && <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-950/70 text-indigo-200">Parent packs</span>}
+                                        </span>
+                                      )}
                                     </span>
                                   </div>
 
@@ -1165,6 +1673,15 @@
 
                                   <button
                                     type="button"
+                                    onClick={() => { setEditingItemId(editingItemId === item.id ? null : item.id); setSavingItemId(null); }}
+                                    className={`p-1 transition-colors ${editingItemId === item.id ? 'text-emerald-400' : 'text-slate-500 hover:text-emerald-400'}`}
+                                    title="Where it's kept, and who packs it"
+                                  >
+                                    <Icon name="MapPin" className="w-4 h-4" />
+                                  </button>
+
+                                  <button
+                                    type="button"
                                     onClick={() => handleDeleteItem(catName, item.id)}
                                     className="text-slate-500 hover:text-red-400 p-1 transition-colors"
                                     title="Remove from this trip"
@@ -1172,6 +1689,37 @@
                                     <Icon name="Trash2" className="w-4 h-4" />
                                   </button>
                                 </div>
+
+                                {editingItemId === item.id && (
+                                  <div className="ml-3 p-3 rounded-xl bg-slate-900 border border-emerald-700/60 space-y-3">
+                                    <div>
+                                      <label className="block text-xs text-slate-300 mb-1">Where is <b>{item.text.replace(/^\d+x\s+/, '')}</b> kept? <span className="text-slate-500">(remembered for every trip and every kid)</span></label>
+                                      <input
+                                        type="text"
+                                        autoFocus
+                                        defaultValue={whereFor(item)}
+                                        placeholder="e.g. Garage bin, top shelf"
+                                        onBlur={(e) => setWhere(item, e.target.value)}
+                                        onKeyDown={(e) => { if (e.key === 'Enter') { setWhere(item, e.target.value); setEditingItemId(null); } }}
+                                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
+                                      />
+                                    </div>
+                                    {!person.shared && (
+                                      <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                                        <input
+                                          type="checkbox"
+                                          checked={isParentItem(personId, item)}
+                                          onChange={(e) => setParentItem(personId, item, e.target.checked)}
+                                          className="w-4 h-4 accent-emerald-500"
+                                        />
+                                        Mom or Dad packs this ({person.name} sees "Ask Mom or Dad")
+                                      </label>
+                                    )}
+                                    <button type="button" onClick={() => setEditingItemId(null)} className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 border border-emerald-600 text-emerald-300">
+                                      Done
+                                    </button>
+                                  </div>
+                                )}
 
                                 {savingItemId === item.id && (
                                   <div className="ml-3 p-3 rounded-xl bg-slate-900 border border-emerald-700/60 space-y-2">
@@ -1229,10 +1777,59 @@
             )}
           </main>
         </div>
+
+        {/* Printed checklists: one page per person, for kids without a device or the fridge door */}
+        {lists && (
+          <div className="hidden print:block text-black bg-white">
+            {PROFILES.map(p => {
+              const items = p.shared
+                ? Object.entries(lists[p.id] || {}).flatMap(([category, list]) => list.map(i => ({...i, category, where: whereFor(i)})))
+                : kidItemsFor(p.id);
+              const mine = items.filter(i => p.shared || !i.parent);
+              const grown = p.shared ? [] : items.filter(i => i.parent);
+              const cats = CATEGORY_ORDER.concat(Array.from(new Set(mine.map(i => i.category))).filter(c => !CATEGORY_ORDER.includes(c)));
+              const row = (i) => (
+                <li key={i.id} className="flex items-start gap-3 py-1.5 border-b border-gray-200">
+                  <span className="w-5 h-5 mt-0.5 border-2 border-black rounded shrink-0" />
+                  <span className="text-xl leading-none w-7 shrink-0">{emojiFor(i.text)}</span>
+                  <span className="flex-1">
+                    <span className="font-semibold">{i.text}</span>
+                    {i.where && <span className="text-gray-600"> · {i.where}</span>}
+                  </span>
+                </li>
+              );
+              return (
+                <div key={p.id} className="pp-print-page p-6">
+                  <h1 className="text-2xl font-extrabold">{p.shared ? 'Family Gear' : `${p.name}'s Packing List`}</h1>
+                  <p className="text-sm text-gray-600 mb-4">
+                    {tripSummary.nights} night{tripSummary.nights === 1 ? '' : 's'} · leaving {shortDate(tripSummary.startDate)} · {tripSummary.stops.join(', ')}
+                  </p>
+                  {cats.map(c => {
+                    const list = mine.filter(i => i.category === c);
+                    if (!list.length) return null;
+                    return (
+                      <div key={c} className="mb-3">
+                        <h2 className="text-sm font-bold uppercase tracking-wider text-gray-500">{p.shared ? c : (KID_CATEGORY_LABEL[c] || c)}</h2>
+                        <ul>{list.map(row)}</ul>
+                      </div>
+                    );
+                  })}
+                  {grown.length > 0 && (
+                    <div className="mt-4 p-3 border-2 border-dashed border-gray-400 rounded">
+                      <h2 className="text-sm font-bold uppercase tracking-wider">Ask Mom or Dad</h2>
+                      <ul>{grown.map(row)}</ul>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        </>
       );
     }
 
-    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    ReactDOM.createRoot(document.getElementById('root')).render(<Root />);
   </script>
 </body>
 
