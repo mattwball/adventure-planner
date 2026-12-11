@@ -920,6 +920,491 @@
     };
 
     // Routes between the parent app and a kid link
+    // ===================== TRIP PLAN =====================
+    // A day-by-day plan for one trip: where you sleep, what you do, what goes in the day bag,
+    // and what to sort out before you leave. Ticks and picks are kept on this device only.
+    // Place names and dates only: no booking numbers or personal details belong in this file.
+
+    const TRIP_TZ = 'America/Los_Angeles';
+
+    // Gear the day plans can ask for. "match" finds the same thing on the packing lists.
+    const TRIP_GEAR = {
+      water:      {text: 'Water: about 1 gallon per person', match: /\bwater\b(?! shoes)/},
+      snacks:     {text: 'High-energy trail snacks', match: /snack/},
+      headlamps:  {text: 'Headlamps (dark by about 4:30)', match: /headlamp/},
+      layers:     {text: 'Warm layers for after sunset', match: /jacket|hoodie|layer|fleece|puffer/},
+      hats:       {text: 'Beanies & gloves', match: /beanie|gloves/},
+      sun:        {text: 'Sunscreen, sunglasses & sun hats', match: /sunscreen|sunglasses|sun hat/},
+      firstaid:   {text: 'First aid kit', match: /first aid/},
+      swimsuits:  {text: 'Swimsuits', match: /swimsuit/},
+      towels:     {text: 'Quick-dry towels', match: /towel/},
+      watershoes: {text: 'Water shoes or old sandals', match: /water shoes|sandals/},
+      grip:       {text: 'Rubber grip gloves for the ropes or ladder', match: /grip gloves|rubber gloves/},
+      dryclothes: {text: 'Dry warm clothes for after the soak', match: /dry warm clothes|change of clothes/},
+      daypacks:   {text: 'Daypacks', match: /backpack|daypack/},
+      hikeshoes:  {text: 'Trail shoes', match: /hiking shoes|trail shoes/},
+      maps:       {text: 'Offline maps downloaded', match: /offline map/},
+      chargers:   {text: 'Chargers & power bank', match: /power bank|charg/},
+      drivesnacks:{text: 'Snacks & games for the drive', match: /snacks for the drive|drive snacks/},
+      camera:     {text: 'Camera or phone, charged', match: /camera/},
+      firewood:   {text: 'Firewood & marshmallow sticks', match: /firewood|marshmallow/},
+      propane:    {text: 'Full propane & fresh water tank', match: /propane|fresh water/},
+    };
+
+    // Places. lat/lon are approximate (for weather and sunset); "q" is what Directions searches for.
+    const TRIP_PLACES = {
+      home:      {name: 'Woods Cross, UT', q: 'Woods Cross, Utah', lat: 40.871, lon: -111.892},
+      samstown:  {name: "Sam's Town RV Park", q: "Sam's Town RV Park, Las Vegas", lat: 36.112, lon: -115.052,
+                  about: 'Vegas base camp with hookups. The indoor atrium (trees and a water show) is a quick walk.'},
+      sevenmagic:{name: 'Seven Magic Mountains', q: 'Seven Magic Mountains, Nevada', lat: 35.838, lon: -115.272,
+                  drive: 'About 35 min from base camp', stats: 'Short walk on flat sand',
+                  kid: 'Easy for everyone. Watch for cars in the parking lot.',
+                  about: 'Seven stacks of bright painted boulders. Best light is the last hour before sunset.'},
+      fremont:   {name: 'Fremont Street light show', q: 'Fremont Street Experience, Las Vegas', lat: 36.171, lon: -115.144,
+                  drive: 'About 20 min from base camp', about: 'Covered street with a light show overhead after dark. Busy, so pick a meeting spot with the kids.'},
+      strip:     {name: 'Las Vegas Strip drive', q: 'Las Vegas Strip', lat: 36.115, lon: -115.173,
+                  about: 'Drive it after dark and stop wherever the kids want to look.'},
+      goldstrike:{name: 'Goldstrike Hot Springs', q: 'Goldstrike Canyon Trailhead, Nevada', lat: 36.008, lon: -114.761,
+                  drive: 'About 30 min from base camp', stats: '5.4 mi round trip · 1,007 ft gain',
+                  kid: 'Class 3 scrambling with about 8 fixed rope spots on 15 to 38 ft dryfalls. Spot each kid on every rope. The park does not maintain the ropes.',
+                  about: 'Sandy wash down a slot canyon to warm pools near the river.',
+                  check: {label: 'Lake Mead alerts', url: 'https://www.nps.gov/lake/planyourvisit/conditions.htm'}},
+      azhot:     {name: 'Arizona Hot Springs (Ringbolt)', q: 'Arizona Hot Springs Trailhead, Arizona', lat: 35.995, lon: -114.727,
+                  drive: 'About 35 min from base camp', stats: '5.8 mi loop · 1,176 ft gain',
+                  kid: 'A 20 ft steel ladder next to a waterfall, wet and slippery. Long gravel walk back out.',
+                  about: 'Sandbag pools between tall slot walls.',
+                  check: {label: 'Lake Mead alerts', url: 'https://www.nps.gov/lake/planyourvisit/conditions.htm'}},
+      meowwolf:  {name: "Meow Wolf's Omega Mart", q: "Meow Wolf Omega Mart, AREA15, Las Vegas", lat: 36.132, lon: -115.182,
+                  drive: 'About 20 min from base camp', stats: 'Plan 3 to 4 hours inside',
+                  about: 'Walk-through art world hidden inside a strange grocery store. Secret doors, slides and mysteries.',
+                  check: {label: 'Hours & tickets', url: 'https://meowwolf.com/visit/las-vegas/hours-location'}},
+      lakelv:    {name: 'Lake Las Vegas', q: 'Lake Las Vegas, Henderson', lat: 36.104, lon: -114.928,
+                  drive: 'About 15 min from base camp', about: 'Calm lakeside paths for an easy afternoon.'},
+      archrock:  {name: 'Arch Rock Campground', q: 'Arch Rock Campground, Valley of Fire State Park', lat: 36.435, lon: -114.541,
+                  drive: 'About 1 hr from Vegas, a bit more towing',
+                  about: 'Valley of Fire camp under red rock. No hookups, so arrive with full water and propane.',
+                  check: {label: 'Park alerts', url: 'https://parks.nv.gov/parks/valley-of-fire'}},
+      atlatl:    {name: 'Atlatl Rock', q: 'Atlatl Rock, Valley of Fire', lat: 36.420, lon: -114.548,
+                  drive: 'A few minutes from camp', stats: 'Railed metal stairs',
+                  kid: 'Very safe stairs with rails. Good first stop for little legs.',
+                  about: 'Climb the stairs to see petroglyphs about 4,000 years old.'},
+      visitor:   {name: 'Valley of Fire Visitor Center', q: 'Valley of Fire Visitor Center', lat: 36.429, lon: -114.514,
+                  stats: 'Open 9 AM to 4 PM', about: 'Trail maps, exhibits and the latest trail news.'},
+      firewave:  {name: 'Fire Wave & Seven Wonders', q: 'Fire Wave Trailhead, Valley of Fire', lat: 36.482, lon: -114.523,
+                  drive: 'About 15 min from camp', stats: 'Seven Wonders & White Domes loop 3.2 mi',
+                  kid: 'Deep sand in spots (a calf burner) and uneven rock, but very doable.',
+                  about: 'Striped pastel rock waves and narrow pink slots.'},
+      whitedomes:{name: 'White Domes', q: 'White Domes Trailhead, Valley of Fire', lat: 36.486, lon: -114.531,
+                  drive: 'About 20 min from camp', about: 'Old movie set ruins, sandstone windows and a short slot.'},
+      keyholes:  {name: 'Seven Keyholes', q: 'Seven Keyholes, Valley of Fire', lat: 36.43, lon: -114.53,
+                  stats: '1.2 mi', kid: 'Narrow with some easy scrambling over smooth rock. Skip slots if rain is in the forecast.',
+                  about: 'Tight winding channels carved in the red rock.'},
+      elephant:  {name: 'Elephant Rock', q: 'Elephant Rock, Valley of Fire', lat: 36.434, lon: -114.461,
+                  drive: 'About 10 min from camp', about: 'Short walk to a rock shaped like an elephant. Great at sunset.'},
+    };
+
+    const VEGAS_TRIP = {
+      id: 'vegas-2026',
+      name: 'Desert Magic & Neon Nights',
+      route: 'Woods Cross → Las Vegas → Valley of Fire',
+      start: '2026-12-26',
+      end: '2027-01-03',
+      // What the packing lists should plan for
+      packing: {
+        startDate: '2026-12-26',
+        activities: ['hike', 'camping', 'swimming', 'sightseeing'],
+        stops: [
+          {id: 'trip_vegas', name: 'Las Vegas', lat: 36.112, lon: -115.052, nights: 4},
+          {id: 'trip_vof', name: 'Valley of Fire', lat: 36.435, lon: -114.541, nights: 3},
+        ],
+      },
+      days: [
+        {date: '2026-12-26', title: 'Drive down & settle in', sleep: 'samstown', weather: 'samstown',
+         plan: [
+           {text: 'Tow the trailer from Woods Cross to base camp, about 6.5 hours.', place: 'samstown', from: 'home'},
+           {text: 'Set up and unpack, then wander the Sam\'s Town atrium.'},
+         ],
+         bag: ['drivesnacks', 'chargers', 'layers']},
+        {date: '2026-12-27', title: 'Seven Magic Mountains & neon lights', sleep: 'samstown', weather: 'sevenmagic',
+         plan: [
+           {time: '3:00 PM', text: 'Seven Magic Mountains for golden hour.', place: 'sevenmagic'},
+           {time: 'After dark', text: 'Drive the Strip and stop where the kids want.', place: 'strip'},
+           {text: 'Maybe the Fremont Street light show.', place: 'fremont'},
+         ],
+         bag: ['layers', 'hats', 'camera', 'snacks', 'water']},
+        {date: '2026-12-28', title: 'Canyon hot springs hike', sleep: 'samstown', weather: 'goldstrike',
+         choice: {key: 'springs', label: 'Which hot springs?', options: ['goldstrike', 'azhot']},
+         plan: [
+           {time: 'By 9:00 AM', text: 'Start hiking. Short winter days, so aim to be back at the car before sunset.', place: '@springs'},
+           {text: 'Soak in the pools. Keep heads above the hot water.'},
+           {time: 'Evening', text: 'Warm dinner and an early night at camp.'},
+         ],
+         bag: ['water', 'snacks', 'swimsuits', 'towels', 'watershoes', 'grip', 'dryclothes', 'headlamps', 'firstaid', 'daypacks', 'hikeshoes', 'maps']},
+        {date: '2026-12-29', title: 'Meow Wolf & an easy afternoon', sleep: 'samstown', weather: 'meowwolf',
+         plan: [
+           {time: 'Morning', text: "Meow Wolf's Omega Mart. Plan 3 to 4 hours.", place: 'meowwolf'},
+           {time: 'Afternoon', text: 'Rest at the trailer, or an easy walk at Lake Las Vegas.', place: 'lakelv'},
+           {text: 'Get ready for 3 nights with no hookups: fill propane and fresh water, buy groceries.'},
+         ],
+         bag: ['snacks', 'water', 'propane']},
+        {date: '2026-12-30', title: 'Tow out to Valley of Fire', sleep: 'archrock', weather: 'archrock',
+         plan: [
+           {text: 'Tow the trailer to Arch Rock Campground, about an hour.', place: 'archrock', from: 'samstown'},
+           {text: 'Climb the stairs at Atlatl Rock to see the petroglyphs.', place: 'atlatl'},
+           {text: 'Stop by the visitor center for maps and trail news.', place: 'visitor'},
+         ],
+         bag: ['water', 'sun', 'layers', 'snacks', 'maps']},
+        {date: '2026-12-31', title: "Fire Wave, White Domes & New Year's Eve", sleep: 'archrock', weather: 'firewave',
+         plan: [
+           {time: 'Morning', text: 'Fire Wave and the Seven Wonders loop.', place: 'firewave'},
+           {text: 'White Domes: movie set ruins and sandstone windows.', place: 'whitedomes'},
+           {time: 'Night', text: 'New Year\'s campfire under the stars. Check the park\'s fire rules first.'},
+         ],
+         bag: ['water', 'snacks', 'sun', 'daypacks', 'hikeshoes', 'headlamps', 'layers', 'firewood']},
+        {date: '2027-01-01', title: 'Slots & an Elephant Rock sunset', sleep: 'archrock', weather: 'archrock',
+         plan: [
+           {text: 'Seven Keyholes. Skip the slots if rain is forecast anywhere nearby.', place: 'keyholes'},
+           {text: 'Easy afternoon at camp, or more of the quiet slots.'},
+           {time: 'Sunset', text: 'Elephant Rock.', place: 'elephant'},
+         ],
+         bag: ['water', 'snacks', 'sun', 'daypacks', 'hikeshoes', 'headlamps', 'layers']},
+        {date: '2027-01-02', title: 'Pack up & head north', sleep: null, weather: 'archrock',
+         plan: [
+           {text: 'Optional: one last short hike in the morning.'},
+           {text: 'Pack up and leave camp by late morning.'},
+           {text: 'Drive home, about 6.5 hours, or stop at a campsite halfway.', place: 'home', from: 'archrock'},
+         ],
+         bag: ['drivesnacks', 'chargers', 'layers']},
+        {date: '2027-01-03', title: 'Backup day & home', sleep: null, weather: 'home',
+         plan: [
+           {text: 'Spare day in case winter roads slow the drive.'},
+           {text: 'Unpack together and winterize the trailer.'},
+         ],
+         bag: []},
+      ],
+      // Things to sort out before leaving. Each family ticks these off on their own device.
+      todo: [
+        {id: 'book-vegas', text: 'Book the Vegas RV park, Dec 26 to 30 (4 nights, hookups)', place: 'samstown'},
+        {id: 'book-vof', text: 'Book the Valley of Fire campsite, Dec 30 to Jan 2 (no hookups)', place: 'archrock'},
+        {id: 'meowwolf', text: 'Buy Meow Wolf tickets for 5 for Dec 29', place: 'meowwolf'},
+        {id: 'springs', text: 'Pick the hot springs hike', auto: 'springs'},
+        {id: 'sphere', text: 'Optional: Sphere daytime show tickets'},
+        {id: 'maps', text: 'Download offline maps for the hot springs and Valley of Fire (little cell signal)'},
+        {id: 'roads', text: 'Check winter road conditions the night before each drive day', link: {label: 'Nevada roads', url: 'https://www.nvroads.com'}},
+        {id: 'fire', text: 'Check Valley of Fire campfire rules before New Year\'s Eve', place: 'archrock'},
+      ],
+    };
+
+    // --- Sunrise and sunset (NOAA formula), so hikes can be planned around daylight with no network ---
+    const sunTimes = (dateStr, lat, lon) => {
+      const rad = Math.PI / 180;
+      const d = new Date(dateStr + 'T12:00:00Z');
+      const jd = d.getTime() / 86400000 + 2440587.5;
+      const n = Math.round(jd - 2451545.0 + 0.0008);
+      const jStar = n - lon / 360;
+      const M = (357.5291 + 0.98560028 * jStar) % 360;
+      const C = 1.9148 * Math.sin(M * rad) + 0.02 * Math.sin(2 * M * rad) + 0.0003 * Math.sin(3 * M * rad);
+      const lambda = (M + C + 180 + 102.9372) % 360;
+      const jTransit = 2451545.0 + jStar + 0.0053 * Math.sin(M * rad) - 0.0069 * Math.sin(2 * lambda * rad);
+      const decl = Math.asin(Math.sin(lambda * rad) * Math.sin(23.4397 * rad));
+      const cosH = (Math.sin(-0.833 * rad) - Math.sin(lat * rad) * Math.sin(decl)) / (Math.cos(lat * rad) * Math.cos(decl));
+      if (cosH < -1 || cosH > 1) return null;
+      const H = Math.acos(cosH) / rad;
+      const toDate = (j) => new Date((j - 2440587.5) * 86400000);
+      return {rise: toDate(jTransit - H / 360), set: toDate(jTransit + H / 360)};
+    };
+    const clockTime = (date) => date ? date.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', timeZone: TRIP_TZ}) : '';
+    const longDate = (dateStr) => new Date(dateStr + 'T00:00:00Z').toLocaleDateString('en-US', {weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC'});
+    const directionsUrl = (to, from) => {
+      const p = new URLSearchParams({api: '1', destination: to.q});
+      if (from) p.set('origin', from.q);
+      return `https://www.google.com/maps/dir/?${p.toString()}`;
+    };
+
+    // Weather for one day at one place: live forecast when close, otherwise typical for the date
+    const fetchDayWeather = (place, date) => fetchStopWeather({name: place.name, lat: place.lat, lon: place.lon}, date, date);
+
+    // Is a day-bag item already on any packing list?
+    const gearOnLists = (gearId, lists) => {
+      const g = TRIP_GEAR[gearId];
+      if (!g || !lists) return false;
+      return Object.values(lists).some(list => Object.values(list || {}).some(items => (items || []).some(i => g.match.test(i.text.toLowerCase()))));
+    };
+
+    const TripPlaceCard = ({place, from}) => (
+      <div className="rounded-xl bg-slate-900/60 border border-slate-700/70 p-3 space-y-1.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="font-semibold text-white text-sm">{place.name}</div>
+          <a href={directionsUrl(place, from)} target="_blank" rel="noopener noreferrer"
+             className="shrink-0 text-[11px] font-semibold px-2 py-1 rounded-lg bg-emerald-900/60 text-emerald-200 border border-emerald-800 hover:bg-emerald-800/60">
+            Directions
+          </a>
+        </div>
+        {place.about && <p className="text-xs text-slate-300">{place.about}</p>}
+        <div className="flex flex-wrap gap-1.5">
+          {place.drive && <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">🚙 {place.drive}</span>}
+          {place.stats && <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">🥾 {place.stats}</span>}
+        </div>
+        {place.kid && <p className="text-xs text-amber-200/90"><span className="font-semibold">With kids:</span> {place.kid}</p>}
+        {place.check && (
+          <a href={place.check.url} target="_blank" rel="noopener noreferrer" className="inline-block text-[11px] text-sky-300 underline">
+            Check {place.check.label} before you go
+          </a>
+        )}
+      </div>
+    );
+
+    const TripView = ({trip, lists, onAddGear, onUsePacking, packingReady, onGoPacking}) => {
+      const [checks, setChecks] = useState(() => loadStored('pocketpath_trip_checks', {}));   // {tripId: {todoId: true}}
+      const [bagTicks, setBagTicks] = useState(() => loadStored('pocketpath_trip_bag', {}));  // {tripId: {date: {gearId: true}}}
+      const [prefs, setPrefs] = useState(() => loadStored('pocketpath_trip_prefs', {}));      // {tripId: {springs: 'goldstrike'}}
+      const [notes, setNotes] = useState(() => loadStored('pocketpath_trip_notes', {}));      // {tripId: {date: text}}
+      const [weather, setWeather] = useState(() => loadStored('pocketpath_trip_weather', {}));// {tripId: {fetchedAt, days: {date: w}}}
+      const [openDay, setOpenDay] = useState(null);
+      const today = localToday();
+
+      useEffect(() => {
+        try {
+          localStorage.setItem('pocketpath_trip_checks', JSON.stringify(checks));
+          localStorage.setItem('pocketpath_trip_bag', JSON.stringify(bagTicks));
+          localStorage.setItem('pocketpath_trip_prefs', JSON.stringify(prefs));
+          localStorage.setItem('pocketpath_trip_notes', JSON.stringify(notes));
+          localStorage.setItem('pocketpath_trip_weather', JSON.stringify(weather));
+        } catch (e) {
+          console.error('Could not save trip plan', e);
+        }
+      }, [checks, bagTicks, prefs, notes, weather]);
+
+      const tp = prefs[trip.id] || {};
+      const tc = checks[trip.id] || {};
+      const springsPick = tp.springs;
+      const placeFor = (id) => (id === '@springs' ? (springsPick ? TRIP_PLACES[springsPick] : null) : TRIP_PLACES[id]);
+      const weatherPlace = (day) => (day.weather === 'goldstrike' && springsPick ? TRIP_PLACES[springsPick] : TRIP_PLACES[day.weather]);
+
+      // Load weather for every day (refreshed after 3 hours, since forecasts change)
+      const tw = weather[trip.id];
+      useEffect(() => {
+        const fresh = tw && Date.now() - tw.fetchedAt < 3 * 3600 * 1000 && tw.springs === (springsPick || null);
+        if (fresh) return;
+        let cancelled = false;
+        Promise.all(trip.days.map(d => fetchDayWeather(weatherPlace(d), d.date).then(w => [d.date, w]))).then(pairs => {
+          if (cancelled) return;
+          setWeather(prev => ({...prev, [trip.id]: {fetchedAt: Date.now(), springs: springsPick || null, days: Object.fromEntries(pairs)}}));
+        });
+        return () => { cancelled = true; };
+      }, [trip.id, springsPick]);
+
+      const daysToGo = daysBetween(today, trip.start);
+      const todayIdx = trip.days.findIndex(d => d.date === today);
+      const tripOver = daysBetween(trip.end, today) > 0;
+      const focusIdx = todayIdx >= 0 ? todayIdx : (daysToGo > 0 ? 0 : -1);
+
+      const todo = trip.todo.map(t => ({...t, done: t.auto === 'springs' ? !!springsPick : !!tc[t.id]}));
+      const todoLeft = todo.filter(t => !t.done);
+      const toggleTodo = (id) => setChecks(prev => ({...prev, [trip.id]: {...(prev[trip.id] || {}), [id]: !(prev[trip.id] || {})[id]}}));
+      const pick = (key, value) => setPrefs(prev => ({...prev, [trip.id]: {...(prev[trip.id] || {}), [key]: value}}));
+      const toggleBag = (date, gid) => setBagTicks(prev => {
+        const t = prev[trip.id] || {};
+        const d = t[date] || {};
+        return {...prev, [trip.id]: {...t, [date]: {...d, [gid]: !d[gid]}}};
+      });
+      const setNote = (date, text) => setNotes(prev => ({...prev, [trip.id]: {...(prev[trip.id] || {}), [date]: text}}));
+
+      // Everything the day bags need that isn't on a packing list yet
+      const allGear = [...new Set(trip.days.flatMap(d => d.bag))];
+      const missingGear = lists ? allGear.filter(g => !gearOnLists(g, lists)) : [];
+
+      const weatherLine = (day) => {
+        const w = tw?.days?.[day.date];
+        const p = weatherPlace(day);
+        const sun = sunTimes(day.date, p.lat, p.lon);
+        return (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
+            {w && w.source !== 'unavailable' ? (
+              <span>
+                <span className="font-semibold text-slate-100">{w.minTemp}° – {w.maxTemp}°F</span>
+                {w.rainChance > 0 && <span> · {w.rainChance}% rain</span>}
+                {w.maxWind >= 20 && <span> · wind {w.maxWind} mph</span>}
+                <span className="text-slate-500"> · {w.source === 'forecast' ? 'forecast' : 'typical for the date'}</span>
+              </span>
+            ) : w ? <span className="text-slate-500">Weather unavailable</span> : <span className="text-slate-500">Loading weather…</span>}
+            {sun && <span>🌅 {clockTime(sun.rise)} · 🌇 {clockTime(sun.set)}</span>}
+          </div>
+        );
+      };
+
+      const dayCard = (day, idx, highlight) => {
+        const open = highlight || openDay === day.date;
+        const sleep = day.sleep ? TRIP_PLACES[day.sleep] : null;
+        const bag = day.bag || [];
+        const ticks = bagTicks[trip.id]?.[day.date] || {};
+        const bagDone = bag.filter(g => ticks[g]).length;
+        const p = weatherPlace(day);
+        const sun = sunTimes(day.date, p.lat, p.lon);
+        return (
+          <div key={day.date} data-day={day.date} className={`rounded-2xl border ${highlight ? 'border-emerald-600 bg-emerald-950/30' : 'border-slate-700/70 bg-slate-800/60'} overflow-hidden`}>
+            <button type="button" onClick={() => !highlight && setOpenDay(open ? null : day.date)}
+                    className="w-full text-left px-4 py-3 flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">Day {idx + 1} · {longDate(day.date)}</div>
+                <div className="font-bold text-white">{day.title}</div>
+                {sleep && <div className="text-xs text-slate-400">Sleep: {sleep.name}</div>}
+              </div>
+              {!highlight && <span className="text-slate-400 text-sm shrink-0">{open ? '▲' : '▼'}</span>}
+            </button>
+            {open && (
+              <div className="px-4 pb-4 space-y-4">
+                {weatherLine(day)}
+
+                {day.choice && (
+                  <div className="space-y-2">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">{day.choice.label}</div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {day.choice.options.map(o => (
+                        <button key={o} type="button" onClick={() => pick(day.choice.key, o)}
+                                className={`text-left rounded-xl border p-2.5 text-xs ${springsPick === o ? 'border-emerald-500 bg-emerald-900/40 text-white' : 'border-slate-700 bg-slate-900/50 text-slate-300'}`}>
+                          <div className="font-semibold text-sm">{TRIP_PLACES[o].name}</div>
+                          <div>{TRIP_PLACES[o].stats}</div>
+                          <div className="text-slate-400 mt-1">{TRIP_PLACES[o].kid}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <ol className="space-y-3">
+                  {day.plan.map((step, i) => {
+                    const place = step.place ? placeFor(step.place) : null;
+                    const from = step.from ? TRIP_PLACES[step.from] : null;
+                    return (
+                      <li key={i} className="space-y-2">
+                        <div className="text-sm text-slate-200">
+                          {step.time && <span className="font-semibold text-emerald-300">{step.time} · </span>}
+                          {step.text}
+                        </div>
+                        {place && <TripPlaceCard place={place} from={from} />}
+                        {step.place === '@springs' && !place && (
+                          <p className="text-xs text-amber-300">Pick a hot springs above to see its details.</p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ol>
+                {sun && day.plan.some(s => s.place && ['goldstrike', 'azhot', '@springs', 'keyholes', 'firewave'].includes(s.place)) && (
+                  <p className="text-xs text-sky-200">☀️ Sunset is about {clockTime(sun.set)}. Plan to be back at the car by then, with headlamps in the bag just in case.</p>
+                )}
+
+                {bag.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">Day bag</div>
+                      <div className="text-[11px] text-slate-400">{bagDone} of {bag.length} in the bag</div>
+                    </div>
+                    <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {bag.map(g => {
+                        const onList = gearOnLists(g, lists);
+                        return (
+                          <li key={g}>
+                            <label className="flex items-start gap-2 text-sm cursor-pointer">
+                              <input type="checkbox" checked={!!ticks[g]} onChange={() => toggleBag(day.date, g)} className="mt-1 accent-emerald-500" />
+                              <span className={ticks[g] ? 'line-through text-slate-500' : 'text-slate-200'}>
+                                {emojiFor(TRIP_GEAR[g].text)} {TRIP_GEAR[g].text}
+                                {lists && !onList && <span className="ml-1 text-[10px] px-1.5 py-0.5 rounded-full bg-amber-900/60 text-amber-200">not packed</span>}
+                              </span>
+                            </label>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+
+                <div>
+                  <label className="text-xs font-semibold uppercase tracking-wider text-slate-400">Our notes</label>
+                  <textarea
+                    value={notes[trip.id]?.[day.date] || ''}
+                    onChange={(e) => setNote(day.date, e.target.value)}
+                    placeholder="Ideas, changes, what the kids loved…"
+                    rows={2}
+                    className="mt-1 w-full rounded-lg bg-slate-900/70 border border-slate-700 px-3 py-2 text-sm text-slate-100 placeholder-slate-500"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      };
+
+      return (
+        <main className="max-w-3xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
+          <div className="space-y-1">
+            <div className="text-xs font-semibold uppercase tracking-wider text-emerald-400">{longDate(trip.start)} – {longDate(trip.end)}</div>
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-white">{trip.name}</h2>
+            <p className="text-sm text-slate-400">{trip.route}</p>
+          </div>
+
+          {/* Where things stand right now */}
+          <section className="rounded-2xl border border-slate-700/70 bg-slate-800/60 p-4 space-y-3" id="trip-now">
+            {todayIdx >= 0 ? (
+              <div className="text-lg font-bold text-white">Today is day {todayIdx + 1}: {trip.days[todayIdx].title}</div>
+            ) : tripOver ? (
+              <div className="text-lg font-bold text-white">That's a wrap. Hope it was a great trip!</div>
+            ) : (
+              <div className="text-lg font-bold text-white">{daysToGo === 1 ? 'Leaving tomorrow' : `${daysToGo} days to go`}</div>
+            )}
+            {daysToGo > 0 && (
+              <div className="text-sm text-slate-300">
+                {todoLeft.length === 0 ? 'Everything on the before-you-go list is done.' : `${todoLeft.length} thing${todoLeft.length === 1 ? '' : 's'} left before you go. Next: ${todoLeft[0].text}.`}
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {packingReady ? (
+                <button type="button" onClick={onGoPacking} className="text-xs font-semibold px-3 py-2 rounded-lg bg-slate-700 text-white hover:bg-slate-600">Open packing lists</button>
+              ) : (
+                <button type="button" onClick={onUsePacking} className="text-xs font-semibold px-3 py-2 rounded-lg bg-emerald-600 text-white hover:bg-emerald-500">Make packing lists for this trip</button>
+              )}
+              {missingGear.length > 0 && (
+                <button type="button" onClick={() => onAddGear(missingGear.map(g => TRIP_GEAR[g].text))}
+                        className="text-xs font-semibold px-3 py-2 rounded-lg bg-amber-700 text-white hover:bg-amber-600">
+                  Add {missingGear.length} day-bag item{missingGear.length === 1 ? '' : 's'} to Family Gear
+                </button>
+              )}
+            </div>
+          </section>
+
+          {focusIdx >= 0 && dayCard(trip.days[focusIdx], focusIdx, true)}
+
+          {!tripOver && (
+            <section className="rounded-2xl border border-slate-700/70 bg-slate-800/60 p-4 space-y-2">
+              <h3 className="font-bold text-white">Before you go</h3>
+              <ul className="space-y-1.5">
+                {todo.map(t => {
+                  const place = t.place ? TRIP_PLACES[t.place] : null;
+                  const link = t.link || place?.check;
+                  return (
+                    <li key={t.id} className="flex items-start gap-2 text-sm">
+                      <input type="checkbox" checked={t.done} disabled={!!t.auto} onChange={() => toggleTodo(t.id)} className="mt-1 accent-emerald-500" />
+                      <span className={t.done ? 'line-through text-slate-500' : 'text-slate-200'}>
+                        {t.text}
+                        {t.auto === 'springs' && !t.done && <span className="text-slate-400"> (on Day 3)</span>}
+                        {link && !t.done && <> · <a href={link.url} target="_blank" rel="noopener noreferrer" className="text-sky-300 underline">{link.label}</a></>}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className="text-[11px] text-slate-500">Ticks stay on this device.</p>
+            </section>
+          )}
+
+          <section className="space-y-3">
+            <h3 className="font-bold text-white">Day by day</h3>
+            {trip.days.map((d, i) => i === focusIdx ? null : dayCard(d, i, false))}
+          </section>
+        </main>
+      );
+    };
+
     const Root = () => {
       const readHash = () => window.location.hash || '';
       const [hash, setHash] = useState(readHash);
@@ -1013,6 +1498,7 @@
       const [shareNote, setShareNote] = useState('');
       const [kidUpdate, setKidUpdate] = useState(null); // message after a kid sends their progress back
       const [copiedNotification, setCopiedNotification] = useState(false);
+      const [pendingGenerate, setPendingGenerate] = useState(false); // set when a trip plan fills in the form
 
       useEffect(() => {
         try {
@@ -1247,6 +1733,13 @@
       }, [hash]);
 
       // "Hand to Leon": show Leon's kid view on this device. Ticks go straight onto the family list.
+      // A trip plan filled in the form: build the lists now that the new details are in place
+      useEffect(() => {
+        if (!pendingGenerate) return;
+        setPendingGenerate(false);
+        generatePackingList();
+      }, [pendingGenerate]);
+
       const kidRoute = hash.startsWith('#kid/') ? FAMILY.find(f => f.id === hash.slice(5)) : null;
       if (kidRoute && lists?.[kidRoute.id]) {
         return (
@@ -1265,6 +1758,35 @@
           />
         );
       }
+
+      // --- TRIP PLAN PAGE ---
+      const onTripPage = hash === '#trip';
+      const trip = VEGAS_TRIP;
+      const packingReady = !!(lists && tripForLists.startDate === trip.packing.startDate);
+      const goPacking = () => {
+        window.location.hash = '';
+        setTimeout(() => document.getElementById('packing-results-section')?.scrollIntoView(), 150);
+      };
+      // Fill the planner with this trip's stops and dates, then build everyone's lists
+      const useTripForPacking = () => {
+        if (lists && tripForLists.startDate !== trip.packing.startDate &&
+            !window.confirm('This replaces the packing lists you have now with lists for this trip. Keep going?')) return;
+        setStartDate(trip.packing.startDate);
+        setLocations(trip.packing.stops.map(s => ({...s})));
+        setSelectedActivities(trip.packing.activities);
+        setPendingGenerate(true);
+        window.location.hash = '';
+      };
+      // Put day-bag gear that no list has yet onto the Family Gear list
+      const addTripGear = (texts) => {
+        if (!lists) return;
+        setLists(prev => {
+          const fam = prev[FAMILY_GEAR.id] || {};
+          const cat = 'Activity Gear';
+          const items = texts.map((text, i) => ({id: `custom_trip_${Date.now()}_${i}`, text, note: 'For the day plans', custom: true}));
+          return {...prev, [FAMILY_GEAR.id]: {...fam, [cat]: [...(fam[cat] || []), ...items]}};
+        });
+      };
 
       const copyToClipboard = () => {
         if (!currentList) return;
@@ -1302,9 +1824,17 @@
                   <p className="text-xs text-slate-400">Smart Adventure Planning & Gear Generator</p>
                 </div>
               </div>
+              <nav className="flex gap-1 bg-slate-800/80 border border-slate-700 rounded-xl p-1">
+                <a href="#trip" className={`px-3 py-1.5 rounded-lg text-sm font-semibold ${onTripPage ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'}`}>Trip plan</a>
+                <a href="#" onClick={(e) => { e.preventDefault(); window.location.hash = ''; }} className={`px-3 py-1.5 rounded-lg text-sm font-semibold ${!onTripPage ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'}`}>Packing</a>
+              </nav>
             </div>
           </header>
 
+          {onTripPage ? (
+            <TripView trip={trip} lists={lists} onAddGear={addTripGear} onUsePacking={useTripForPacking}
+                      packingReady={packingReady} onGoPacking={goPacking} />
+          ) : (
           <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-8 space-y-10">
             <div className="text-center max-w-2xl mx-auto space-y-3">
               <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
@@ -1776,6 +2306,7 @@
               </section>
             )}
           </main>
+          )}
         </div>
 
         {/* Printed checklists: one page per person, for kids without a device or the fridge door */}
