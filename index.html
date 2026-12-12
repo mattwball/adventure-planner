@@ -999,6 +999,8 @@
       keyholes:  {name: 'Seven Keyholes', q: 'Seven Keyholes, Valley of Fire', lat: 36.43, lon: -114.53,
                   stats: '1.2 mi', kid: 'Narrow with some easy scrambling over smooth rock. Skip slots if rain is in the forecast.',
                   about: 'Tight winding channels carved in the red rock.'},
+      midway:    {name: 'Halfway home, if you stop', q: 'Beaver, Utah', lat: 38.276, lon: -112.641,
+                  about: 'Optional night on the road so nobody drives the winter passes tired.'},
       elephant:  {name: 'Elephant Rock', q: 'Elephant Rock, Valley of Fire', lat: 36.434, lon: -114.461,
                   drive: 'About 10 min from camp', about: 'Short walk to a rock shaped like an elephant. Great at sunset.'},
     };
@@ -1013,10 +1015,6 @@
       packing: {
         startDate: '2026-12-26',
         activities: ['hike', 'camping', 'swimming', 'sightseeing'],
-        stops: [
-          {id: 'trip_vegas', name: 'Las Vegas', lat: 36.112, lon: -115.052, nights: 4},
-          {id: 'trip_vof', name: 'Valley of Fire', lat: 36.435, lon: -114.541, nights: 3},
-        ],
       },
       days: [
         {date: '2026-12-26', title: 'Drive down & settle in', sleep: 'samstown', weather: 'samstown',
@@ -1068,7 +1066,7 @@
            {time: 'Sunset', text: 'Elephant Rock.', place: 'elephant'},
          ],
          bag: ['water', 'snacks', 'sun', 'daypacks', 'hikeshoes', 'headlamps', 'layers']},
-        {date: '2027-01-02', title: 'Pack up & head north', sleep: null, weather: 'archrock',
+        {date: '2027-01-02', title: 'Pack up & head north', sleep: 'midway', weather: 'archrock',
          plan: [
            {text: 'Optional: one last short hike in the morning.'},
            {text: 'Pack up and leave camp by late morning.'},
@@ -1094,6 +1092,21 @@
         {id: 'fire', text: 'Check Valley of Fire campfire rules before New Year\'s Eve', place: 'archrock'},
       ],
     };
+
+    // Packing stops come straight from where you sleep each night of the plan,
+    // so moving a day in the plan moves the packing stops with it.
+    const tripStopsFor = (trip) => {
+      const stops = [];
+      trip.days.forEach(d => {
+        if (!d.sleep) return;
+        const last = stops[stops.length - 1];
+        if (last && last.place === d.sleep) { last.nights += 1; return; }
+        const pl = TRIP_PLACES[d.sleep];
+        stops.push({id: `trip_${d.sleep}`, place: d.sleep, name: pl.name, lat: pl.lat, lon: pl.lon, nights: 1});
+      });
+      return stops;
+    };
+    const stopsSignature = (stops = []) => stops.map(s => `${s.name}:${s.nights}`).join('|');
 
     // --- Sunrise and sunset (NOAA formula), so hikes can be planned around daylight with no network ---
     const sunTimes = (dateStr, lat, lon) => {
@@ -1425,6 +1438,12 @@
       // Each stop: {id, name, lat, lon, nights}
       const [locations, setLocations] = useState(() => (Array.isArray(storedForm.locations) ? storedForm.locations : []));
 
+      // When on, stops and the start date come from the trip plan instead of the map.
+      // Stops picked on the map are kept, so switching back brings them back.
+      const [planMode, setPlanMode] = useState(() => !!storedForm.planMode);
+      const planTrip = VEGAS_TRIP;
+      const planStops = useMemo(() => tripStopsFor(planTrip), []);
+
       const [personId, setPersonId] = useState(FAMILY[0].id);
       const person = PROFILES.find(p => p.id === personId) || FAMILY[0];
 
@@ -1474,11 +1493,11 @@
 
       useEffect(() => {
         try {
-          localStorage.setItem('pocketpath_form', JSON.stringify({startDate, locations, activities: selectedActivities}));
+          localStorage.setItem('pocketpath_form', JSON.stringify({startDate, locations, activities: selectedActivities, planMode}));
         } catch (e) {
           console.error('Could not save trip details', e);
         }
-      }, [startDate, locations, selectedActivities]);
+      }, [startDate, locations, selectedActivities, planMode]);
 
       // --- WEATHER & LIST STATE ---
       // Lists, check marks, and saved items are kept on this device between visits
@@ -1517,7 +1536,16 @@
       const tripForLists = listTrip || {startDate, locations, activities: selectedActivities};
       const tripNights = tripForLists.locations.reduce((s, l) => s + (parseInt(l.nights, 10) || 0), 0);
 
-      const activeLocations = locations;
+      const activeLocations = planMode ? planStops : locations;
+      const activeStart = planMode ? planTrip.start : startDate;
+      const turnOnPlan = () => {
+        setPlanMode(true);
+        // Start from the activities the plan calls for; they can still be changed below
+        setSelectedActivities(planTrip.packing.activities);
+      };
+      // Lists were made before the plan changed (or for other stops)
+      const listsOutOfDate = !!(planMode && lists && listTrip &&
+        (listTrip.startDate !== planTrip.start || stopsSignature(listTrip.locations) !== stopsSignature(planStops)));
 
       const totalNights = useMemo(() => {
         return activeLocations.reduce((sum, loc) => sum + (parseInt(loc.nights, 10) || 0), 0);
@@ -1587,8 +1615,8 @@
         // Work out the dates you'll be at each stop, in order
         let offset = 0;
         const stopDates = activeLocations.map(loc => {
-          const from = addDays(startDate, offset);
-          const to = addDays(startDate, offset + Math.max(0, loc.nights));
+          const from = addDays(activeStart, offset);
+          const to = addDays(activeStart, offset + Math.max(0, loc.nights));
           offset += Math.max(0, loc.nights);
           return {loc, from, to};
         });
@@ -1622,8 +1650,18 @@
           });
           return next;
         });
+        // Using the trip plan: day-bag gear no list has yet goes on Family Gear
+        if (planMode) {
+          const bagGear = [...new Set(planTrip.days.flatMap(d => d.bag))].filter(g => !gearOnLists(g, newLists));
+          if (bagGear.length) {
+            const fam = newLists[FAMILY_GEAR.id];
+            fam['Activity Gear'] = [...(fam['Activity Gear'] || []), ...bagGear.map(g => ({
+              id: `family_trip_${g}`, text: TRIP_GEAR[g].text, note: 'For the day plans'
+            }))];
+          }
+        }
         setLists(newLists);
-        setListTrip({id: `t${Date.now().toString(36)}`, startDate, locations: activeLocations, activities: selectedActivities});
+        setListTrip({id: `t${Date.now().toString(36)}`, startDate: activeStart, locations: activeLocations, activities: selectedActivities, fromPlan: planMode ? planTrip.id : undefined});
         setLoadingWeather(false);
 
         setTimeout(() => {
@@ -1771,9 +1809,7 @@
       const useTripForPacking = () => {
         if (lists && tripForLists.startDate !== trip.packing.startDate &&
             !window.confirm('This replaces the packing lists you have now with lists for this trip. Keep going?')) return;
-        setStartDate(trip.packing.startDate);
-        setLocations(trip.packing.stops.map(s => ({...s})));
-        setSelectedActivities(trip.packing.activities);
+        turnOnPlan();
         setPendingGenerate(true);
         window.location.hash = '';
       };
@@ -1853,15 +1889,34 @@
                     <h3 className="font-semibold text-lg text-white">1. Trip Dates & Destinations</h3>
                   </div>
 
+                  {/* Where the stops come from: the trip plan, or the map */}
+                  <div className="flex items-center justify-between gap-3 bg-slate-900/70 border border-slate-700 rounded-xl px-3 py-2.5">
+                    <div>
+                      <div className="text-sm font-semibold text-white">Use my trip plan</div>
+                      <div className="text-xs text-slate-400">{planMode ? `Stops and dates from ${planTrip.name}` : 'Off: pick stops on the map'}</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={planMode}
+                      aria-label="Use my trip plan"
+                      onClick={() => (planMode ? setPlanMode(false) : turnOnPlan())}
+                      className={`relative w-12 h-7 shrink-0 rounded-full transition-colors ${planMode ? 'bg-emerald-500' : 'bg-slate-600'}`}
+                    >
+                      <span className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow transition-transform ${planMode ? 'translate-x-5' : ''}`} />
+                    </button>
+                  </div>
+
                   <div>
                     <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
                       Trip Start Date
                     </label>
                     <input
                       type="date"
-                      value={startDate}
+                      value={activeStart}
+                      disabled={planMode}
                       onChange={(e) => setStartDate(e.target.value)}
-                      className="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
+                      className="disabled:opacity-60 w-full bg-slate-900/90 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
                     />
                   </div>
 
@@ -1875,6 +1930,25 @@
                       )}
                     </div>
 
+                    {planMode ? (
+                      <div className="space-y-2">
+                        <ol className="space-y-2">
+                          {planStops.map((loc, idx) => (
+                            <li key={loc.id} className="flex items-center gap-3 bg-slate-900/90 border border-emerald-800/60 rounded-xl px-3 py-2">
+                              <span className="w-7 h-7 shrink-0 rounded-full bg-emerald-500 text-slate-950 text-xs font-extrabold flex items-center justify-center">{idx + 1}</span>
+                              <span className="flex-1 text-sm text-slate-100 truncate">{loc.name}</span>
+                              <span className="text-xs text-slate-300 shrink-0">
+                                {shortDate(addDays(planTrip.start, planStops.slice(0, idx).reduce((n, s) => n + s.nights, 0)))} · <b className="text-emerald-300">{loc.nights}</b> night{loc.nights === 1 ? '' : 's'}
+                              </span>
+                            </li>
+                          ))}
+                        </ol>
+                        <p className="text-xs text-slate-400">
+                          These follow where you sleep in the <a href="#trip" className="text-emerald-300 underline">trip plan</a>. Day-bag gear from the plan goes on Family Gear too.
+                        </p>
+                      </div>
+                    ) : (
+                    <>
                     <MapPicker locations={locations} onAdd={addLocation} />
 
                     {locations.length === 0 ? (
@@ -1896,6 +1970,8 @@
                           </li>
                         ))}
                       </ol>
+                    )}
+                    </>
                     )}
                   </div>
                 </div>
@@ -1991,6 +2067,11 @@
               </div>
 
               <div className="pt-2">
+                {listsOutOfDate && (
+                  <p className="mb-3 text-sm text-amber-200 bg-amber-950/50 border border-amber-700 rounded-xl px-3 py-2">
+                    Your trip plan changed since these lists were made. Tap Generate to update them. Ticks on items that stay are kept.
+                  </p>
+                )}
                 <button
                   type="button"
                   onClick={generatePackingList}
