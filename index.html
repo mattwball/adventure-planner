@@ -82,6 +82,26 @@
       {id: 'niko', name: 'Niko', gender: 'male', age: 6},
     ];
 
+    // Optional details about each kid that tune their list. Kept on this device only.
+    const SHOE_OPTIONS = [
+      {id: 'hiking', label: 'Hiking shoes'},
+      {id: 'sneakers', label: 'Sneakers'},
+      {id: 'water', label: 'Water shoes'},
+      {id: 'sandals', label: 'Sandals or slides'},
+      {id: 'snow', label: 'Snow boots'},
+      {id: 'rain', label: 'Rain boots'},
+    ];
+    const TEMP_OPTIONS = [
+      {id: 'warm', label: 'Runs warm'},
+      {id: 'normal', label: 'In between'},
+      {id: 'cold', label: 'Runs cold'},
+    ];
+    const CLOTHES_OPTIONS = [
+      {id: 'rewear', label: 'Rewear shirts & pants'},
+      {id: 'fresh', label: 'Fresh outfit every day'},
+    ];
+    const kidInfoSignature = (info = {}) => JSON.stringify(Object.keys(info).sort().map(k => [k, info[k]]));
+
     // Shorten long place names like "Moab, Grand County, Utah, United States" -> "Moab, Grand County"
     const shortPlaceName = (displayName = '') => displayName.split(',').slice(0, 2).map(s => s.trim()).join(', ');
 
@@ -383,7 +403,9 @@
     };
 
     // Combine every stop into one "worst case" picture for the whole trip
-    const summarizeWeather = (stops) => {
+    // Stops marked passThrough (a night on the road spent in the vehicle) don't count toward gear
+    const summarizeWeather = (allStops) => {
+      const stops = allStops.filter(w => !w.passThrough);
       const ok = stops.filter(w => w.source !== 'unavailable');
       const missing = stops.filter(w => w.source === 'unavailable').map(w => w.displayName);
       const minTemp = ok.length ? Math.min(...ok.map(w => w.minTemp)) : null;
@@ -407,7 +429,7 @@
 
     // --- PACKING LIST ENGINE ---
     // Builds one profile's list from trip length, weather, activities, and that profile's saved items.
-    const buildPackingList = (profile, {days, activities, w, saved = []}) => {
+    const buildPackingList = (profile, {days, activities, w, saved = [], info = {}, swim}) => {
       const cats = {};
       CATEGORY_ORDER.forEach(c => { cats[c] = []; });
       const add = (cat, text, note, extra = {}) => {
@@ -473,21 +495,29 @@
         // ---------- A KID'S PERSONAL LIST ----------
         const age = profile.age;
         const wet = rain || w.hasSnow || has('swimming');
-        const shirts = Math.max(2, Math.ceil(days / 1.5));
-        const bottoms = Math.max(1, Math.ceil(days / 2.5));
+        // Shirts and pants get worn more than once unless you say otherwise; socks and underwear never do
+        const fresh = info.clothes === 'fresh';
+        const shirts = fresh ? Math.max(2, days) : Math.max(2, Math.ceil(days / 2));
+        const bottoms = fresh ? Math.max(1, Math.ceil(days / 2)) : Math.max(1, Math.ceil(days / 3));
+        const rewearNote = fresh ? undefined : 'Planned for rewearing';
+        const runsWarm = info.temp === 'warm';
+        const runsCold = info.temp === 'cold';
+        // Shoes: when you've said which ones they own, the list uses those instead of guessing
+        const shoesKnown = Array.isArray(info.shoes);
+        const owns = (id) => shoesKnown && info.shoes.includes(id);
 
         // Clothing follows the temperature range
         if (w.isHot && !cold) {
-          add(C, `${shirts}x T-Shirts`);
+          add(C, `${shirts}x T-Shirts`, rewearNote);
           add(C, `${bottoms}x Shorts`);
         } else if (cold && !w.isHot) {
-          add(C, `${shirts}x Long-Sleeve Shirts`);
+          add(C, `${shirts}x Long-Sleeve Shirts`, rewearNote);
           add(C, `${bottoms}x Long Pants`);
         } else if (cold && w.isHot) {
           add(C, `${shirts}x Shirts (mix of short & long sleeve)`, 'Big temperature swings');
           add(C, `${bottoms}x Pants & Shorts (mix)`);
         } else {
-          add(C, `${shirts}x Shirts`);
+          add(C, `${shirts}x Shirts`, rewearNote);
           add(C, `${bottoms}x Pants / Shorts`);
         }
         add(C, `${days + 1}x Underwear`);
@@ -497,33 +527,46 @@
 
         // Weather
         if (rain) add(W, 'Rain Jacket', w.hasRain ? 'Rain expected' : unsureNote);
-        if (rain && (has('hike') || camping)) add(W, 'Waterproof Shoes or Boots?');
+        if (rain && owns('rain') && (has('hike') || camping)) add(W, 'Rain Boots');
         if (cold) {
           add(W, 'Warm Jacket', w.isCold ? lowNote : unsureNote);
-          add(W, 'Warm Base Layer', 'For chilly mornings & nights');
+          // One warm base layer covers both chilly mornings and sleeping on freezing nights
+          if (w.isFreezing) add(W, 'Warm Base Layer (top & bottom)', `For sleeping and cold mornings. ${lowNote || ''}`.trim());
+          else if (!runsWarm) add(W, 'Warm Base Layer', 'For chilly mornings & nights');
           add(W, 'Beanie & Gloves');
+          if (runsCold) add(W, 'Extra Fleece or Sweater', 'Runs cold');
         }
         if (w.isFreezing) {
-          add(W, 'Long Johns (top & bottom)', lowNote);
           add(W, 'Warm Wool Socks');
+          if (runsCold) add(W, 'Hand Warmers?', 'Runs cold, freezing nights');
         }
         if (w.hasSnow) {
-          add(W, 'Snow Pants & Snow Boots', 'Snow possible');
+          add(W, owns('snow') || !shoesKnown ? 'Snow Pants & Snow Boots' : 'Snow Pants & Snow Boots? (no boots yet)', 'Snow possible');
           add(W, 'Waterproof Gloves');
         }
         if (sunny) add(W, 'Sunglasses & Sun Hat');
         if (w.isVeryHot) add(W, 'Cooling Towel or Neck Gaiter?', `Highs up to ${w.maxTemp}°F`);
         if (w.isWindy) add(W, 'Windbreaker', 'Windy conditions expected');
-        add(W, 'Light Hoodie or Layer', 'Versatile outerwear');
+        add(W, 'Light Hoodie or Layer', runsWarm && cold ? 'Often enough on its own for a kid who runs warm' : 'Versatile outerwear');
+
+        // Shoes for walking around: hiking shoes do double duty when you're hiking
+        const rainNote = rain ? 'Waterproof if they have them' : undefined;
+        let walkingShoe = null;
+        if (has('hike')) {
+          walkingShoe = !shoesKnown || owns('hiking') ? 'Hiking Shoes'
+            : owns('sneakers') ? 'Sneakers (for hiking)' : 'Hiking Shoes or Sneakers?';
+        } else if (has('sightseeing')) {
+          walkingShoe = owns('sneakers') || !shoesKnown ? 'Walking Shoes' : owns('hiking') ? 'Hiking Shoes' : 'Walking Shoes?';
+        }
 
         // Activities (personal gear only; shared gear is on the Family Gear list)
+        if (walkingShoe) add(A, walkingShoe, rainNote);
         if (has('hike')) {
-          add(A, 'Hiking Shoes');
           add(A, 'Small Backpack');
           add(A, 'Water Bottle');
           add(A, 'Trail Snacks');
           if (w.isHot) add(A, 'Extra Water Bottle', `Highs up to ${w.maxTemp}°F`);
-          if (w.hasSnow || w.isFreezing) add(A, 'Traction Spikes for Shoes?', 'Icy or snowy trails possible');
+          if (w.hasSnow) add(A, 'Traction Spikes for Shoes?', 'Icy or snowy trails possible');
         }
         if (has('biking')) {
           add(A, 'Bike Helmet');
@@ -531,20 +574,25 @@
           add(A, 'Padded Bike Shorts', 'Wear these under your shorts when you ride');
         }
         if (has('swimming')) {
+          const soak = swim === 'soak';
           add(A, 'Swimsuit');
           add(A, 'Swim Towel');
-          add(A, 'Water Shoes or Sandals');
-          add(A, 'Swim Goggles');
+          add(A, !shoesKnown ? 'Water Shoes or Sandals' : owns('water') ? 'Water Shoes'
+            : owns('sandals') ? 'Sandals (for the water)' : 'Water Shoes or Sandals? (none yet)');
+          // A hot springs soak keeps heads above water, so goggles and wetsuits stay home
+          if (!soak) add(A, 'Swim Goggles');
           if (cold) {
-            add(A, 'Warm Layer for After Swimming', 'Chilly temps expected');
-            add(A, 'Rash Guard or Wetsuit?');
+            add(A, soak ? 'Warm Layer for After the Soak' : 'Warm Layer for After Swimming', 'Chilly temps expected');
+            if (!soak) add(A, 'Rash Guard or Wetsuit?');
           }
         }
         if (camping) {
           add(A, 'Sleeping Bag & Pad', w.minTemp != null ? `Make sure it's rated for ${w.minTemp}°F or colder` : undefined);
           add(A, 'Headlamp');
           add(A, 'Camp Pillow');
-          add(A, 'Camp Shoes');
+          if (!shoesKnown) add(A, 'Camp Shoes');
+          else if (owns('sandals')) add(A, 'Slides or Sandals (camp shoes)');
+          else if (owns('sneakers') && walkingShoe !== 'Sneakers (for hiking)') add(A, 'Sneakers (camp shoes)');
         }
         if (has('motocamping')) {
           add(A, 'Helmet & Comms');
@@ -553,10 +601,7 @@
           if (rain) add(A, 'Rain Gear / Liners for Riding');
           if (cold) add(A, 'Warm Riding Gloves & Neck Gaiter', lowNote);
         }
-        if (has('sightseeing')) {
-          add(A, 'Walking Shoes');
-          add(A, 'Small Backpack');
-        }
+        if (has('sightseeing')) add(A, 'Small Backpack');
 
         // Personal care
         add(T, 'Toothbrush');
@@ -567,7 +612,8 @@
 
         // Kid-friendly extras instead of adult logistics
         add(G, 'Water Bottle');
-        add(G, 'Book, Cards or Small Toys for Downtime');
+        add(G, 'Blanket for the Car');
+        add(G, 'Car Entertainment (books, games, headphones)');
         if (age <= 8) add(G, 'Comfort Item / Stuffy?');
         if (age < 10) add(G, 'Card with Parent Names & Phone #', 'In a pocket or backpack');
       }
@@ -628,7 +674,7 @@
       [/boots/, '🥾'], [/shoes|sneakers|spikes/, '👟'], [/backpack|bag\b/, '🎒'], [/water bottle|water/, '💧'],
       [/snack/, '🍎'], [/helmet/, '⛑️'], [/sleeping bag/, '🛌'], [/pillow/, '🛏️'], [/headlamp|flashlight|lantern/, '🔦'],
       [/toothbrush|toothpaste|floss/, '🪥'], [/hairbrush|comb/, '💇'], [/lip balm/, '💋'], [/sunscreen|lotion/, '🧴'],
-      [/medication|medicine|meds/, '💊'], [/first aid|bandaid/, '🩹'], [/book|cards|toy|game/, '📚'], [/stuffy|comfort/, '🧸'],
+      [/blanket/, '🛋️'], [/car entertainment|headphones/, '🎧'], [/medication|medicine|meds/, '💊'], [/first aid|bandaid/, '🩹'], [/book|cards|toy|game/, '📚'], [/stuffy|comfort/, '🧸'],
       [/phone #|parent names/, '📇'], [/snow/, '❄️'], [/bike/, '🚲'], [/tent/, '⛺'], [/hygiene/, '🌸'],
       [/cooling|neck gaiter/, '🧊'], [/clothes|change/, '👚'], [/charger|cable|power/, '🔌']
     ];
@@ -999,7 +1045,7 @@
       keyholes:  {name: 'Seven Keyholes', q: 'Seven Keyholes, Valley of Fire', lat: 36.43, lon: -114.53,
                   stats: '1.2 mi', kid: 'Narrow with some easy scrambling over smooth rock. Skip slots if rain is in the forecast.',
                   about: 'Tight winding channels carved in the red rock.'},
-      midway:    {name: 'Halfway home, if you stop', q: 'Beaver, Utah', lat: 38.276, lon: -112.641,
+      midway:    {name: 'Halfway home, if you stop', q: 'Beaver, Utah', lat: 38.276, lon: -112.641, passThrough: true,
                   about: 'Optional night on the road so nobody drives the winter passes tired.'},
       elephant:  {name: 'Elephant Rock', q: 'Elephant Rock, Valley of Fire', lat: 36.434, lon: -114.461,
                   drive: 'About 10 min from camp', about: 'Short walk to a rock shaped like an elephant. Great at sunset.'},
@@ -1015,6 +1061,7 @@
       packing: {
         startDate: '2026-12-26',
         activities: ['hike', 'camping', 'swimming', 'sightseeing'],
+        swim: 'soak', // the swimming on this trip is hot springs
       },
       days: [
         {date: '2026-12-26', title: 'Drive down & settle in', sleep: 'samstown', weather: 'samstown',
@@ -1102,7 +1149,7 @@
         const last = stops[stops.length - 1];
         if (last && last.place === d.sleep) { last.nights += 1; return; }
         const pl = TRIP_PLACES[d.sleep];
-        stops.push({id: `trip_${d.sleep}`, place: d.sleep, name: pl.name, lat: pl.lat, lon: pl.lon, nights: 1});
+        stops.push({id: `trip_${d.sleep}`, place: d.sleep, name: pl.name, lat: pl.lat, lon: pl.lon, nights: 1, ...(pl.passThrough ? {passThrough: true} : {})});
       });
       return stops;
     };
@@ -1518,6 +1565,9 @@
       const [kidUpdate, setKidUpdate] = useState(null); // message after a kid sends their progress back
       const [copiedNotification, setCopiedNotification] = useState(false);
       const [pendingGenerate, setPendingGenerate] = useState(false); // set when a trip plan fills in the form
+      // Optional details per kid that tune their list: {kidId: {temp, clothes, shoes: [ids]}}
+      const [kidInfo, setKidInfo] = useState(() => loadStored('pocketpath_kid_info', {}));
+      const [aboutOpen, setAboutOpen] = useState(false);
 
       useEffect(() => {
         try {
@@ -1527,10 +1577,11 @@
           localStorage.setItem('pocketpath_weather', JSON.stringify(weatherData));
           localStorage.setItem('pocketpath_list_trip', JSON.stringify(listTrip));
           localStorage.setItem('pocketpath_item_prefs', JSON.stringify(itemPrefs));
+          localStorage.setItem('pocketpath_kid_info', JSON.stringify(kidInfo));
         } catch (e) {
           console.error('Could not save lists', e);
         }
-      }, [lists, checkedItems, savedItems, weatherData, listTrip, itemPrefs]);
+      }, [lists, checkedItems, savedItems, weatherData, listTrip, itemPrefs, kidInfo]);
 
       // Details of the trip the lists belong to (older saved lists fall back to the form)
       const tripForLists = listTrip || {startDate, locations, activities: selectedActivities};
@@ -1546,6 +1597,19 @@
       // Lists were made before the plan changed (or for other stops)
       const listsOutOfDate = !!(planMode && lists && listTrip &&
         (listTrip.startDate !== planTrip.start || stopsSignature(listTrip.locations) !== stopsSignature(planStops)));
+      // Kid details changed since the lists were made
+      const kidInfoChanged = !!(lists && listTrip && (listTrip.kidInfo || kidInfoSignature({})) !== kidInfoSignature(kidInfo));
+      const setKidDetail = (pid, field, value) => setKidInfo(prev => {
+        const cur = {...(prev[pid] || {})};
+        if (value === undefined) delete cur[field]; else cur[field] = value;
+        const next = {...prev};
+        if (Object.keys(cur).length) next[pid] = cur; else delete next[pid];
+        return next;
+      });
+      const toggleShoe = (pid, id) => {
+        const cur = kidInfo[pid]?.shoes || [];
+        setKidDetail(pid, 'shoes', cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id]);
+      };
 
       const totalNights = useMemo(() => {
         return activeLocations.reduce((sum, loc) => sum + (parseInt(loc.nights, 10) || 0), 0);
@@ -1621,14 +1685,18 @@
           return {loc, from, to};
         });
 
-        const stopWeather = await Promise.all(stopDates.map(({loc, from, to}) => fetchStopWeather(loc, from, to)));
+        const stopWeather = (await Promise.all(stopDates.map(({loc, from, to}) => fetchStopWeather(loc, from, to))))
+          .map((sw, i) => (stopDates[i].loc.passThrough ? {...sw, passThrough: true} : sw));
         setWeatherData(stopWeather);
         const w = summarizeWeather(stopWeather);
 
         const days = Math.max(1, totalTripDays);
         const newLists = {};
         PROFILES.forEach(p => {
-          const list = buildPackingList(p, {days, activities: selectedActivities, w, saved: savedItems[p.id] || []});
+          const list = buildPackingList(p, {
+            days, activities: selectedActivities, w, saved: savedItems[p.id] || [],
+            info: kidInfo[p.id] || {}, swim: planMode ? planTrip.packing.swim : undefined
+          });
           // Carry over items you added by hand for this trip (unless the new list already has them)
           const old = lists?.[p.id] || {};
           Object.entries(old).forEach(([cat, items]) => {
@@ -1661,7 +1729,7 @@
           }
         }
         setLists(newLists);
-        setListTrip({id: `t${Date.now().toString(36)}`, startDate: activeStart, locations: activeLocations, activities: selectedActivities, fromPlan: planMode ? planTrip.id : undefined});
+        setListTrip({id: `t${Date.now().toString(36)}`, startDate: activeStart, locations: activeLocations, activities: selectedActivities, fromPlan: planMode ? planTrip.id : undefined, kidInfo: kidInfoSignature(kidInfo)});
         setLoadingWeather(false);
 
         setTimeout(() => {
@@ -2098,6 +2166,9 @@
                           {shortDate(data.from)}{data.to !== data.from ? ` – ${shortDate(data.to)}` : ''}
                         </span>
                       </div>
+                      {data.passThrough && (
+                        <p className="text-[11px] text-sky-300">A night on the road in the truck, so this stop's weather doesn't add gear.</p>
+                      )}
                       {data.source === 'unavailable' ? (
                         <p className="text-xs text-amber-300">Couldn't load weather here, so rain and cold gear were added just in case.</p>
                       ) : (
@@ -2178,6 +2249,79 @@
                       </button>
                     </div>
                   </div>
+
+                  {!person.shared && (() => {
+                    const info = kidInfo[person.id] || {};
+                    const chip = (on) => `px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${on ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200' : 'bg-slate-900/60 border-slate-700 text-slate-300 hover:border-slate-500'}`;
+                    const filled = ['temp', 'clothes', 'shoes'].filter(f => info[f] !== undefined).length;
+                    return (
+                      <div className="rounded-xl bg-slate-900/50 border border-slate-700 p-4 space-y-3">
+                        <button
+                          type="button"
+                          onClick={() => setAboutOpen(o => !o)}
+                          aria-expanded={aboutOpen}
+                          className="w-full flex items-center justify-between gap-3 text-left"
+                        >
+                          <span>
+                            <span className="block text-sm font-bold text-slate-100">About {person.name} (optional)</span>
+                            <span className="block text-xs text-slate-400 mt-0.5">
+                              {filled ? `${filled} of 3 filled in. These tune ${person.name}'s list.` : `A few details that make ${person.name}'s list fit them better.`}
+                            </span>
+                          </span>
+                          <Icon name={aboutOpen ? 'ChevronUp' : 'ChevronDown'} className="w-4 h-4 text-slate-400 shrink-0" />
+                        </button>
+                        {aboutOpen && (
+                          <div className="space-y-3 pt-1">
+                            <div className="space-y-1.5">
+                              <p className="text-xs font-semibold text-slate-300">Temperature</p>
+                              <div className="flex flex-wrap gap-2">
+                                {TEMP_OPTIONS.map(o => (
+                                  <button key={o.id} type="button" aria-pressed={info.temp === o.id} className={chip(info.temp === o.id)}
+                                    onClick={() => setKidDetail(person.id, 'temp', info.temp === o.id ? undefined : o.id)}>{o.label}</button>
+                                ))}
+                              </div>
+                            </div>
+                            <div className="space-y-1.5">
+                              <p className="text-xs font-semibold text-slate-300">Clothes on this trip</p>
+                              <div className="flex flex-wrap gap-2">
+                                {CLOTHES_OPTIONS.map(o => {
+                                  const on = (info.clothes || 'rewear') === o.id;
+                                  return (
+                                    <button key={o.id} type="button" aria-pressed={on} className={chip(on)}
+                                      onClick={() => setKidDetail(person.id, 'clothes', o.id === 'rewear' ? undefined : o.id)}>{o.label}</button>
+                                  );
+                                })}
+                              </div>
+                              <p className="text-[11px] text-slate-500">Socks and underwear are always one pair a day.</p>
+                            </div>
+                            <div className="space-y-1.5">
+                              <p className="text-xs font-semibold text-slate-300">Shoes {person.name} owns</p>
+                              <div className="flex flex-wrap gap-2">
+                                {SHOE_OPTIONS.map(o => {
+                                  const on = (info.shoes || []).includes(o.id);
+                                  return (
+                                    <button key={o.id} type="button" aria-pressed={on} className={chip(on)}
+                                      onClick={() => toggleShoe(person.id, o.id)}>{o.label}</button>
+                                  );
+                                })}
+                              </div>
+                              <p className="text-[11px] text-slate-500">The list packs these instead of guessing, and flags anything the trip needs that {person.name} doesn't have.</p>
+                            </div>
+                          </div>
+                        )}
+                        {kidInfoChanged && (
+                          <button
+                            type="button"
+                            onClick={generatePackingList}
+                            disabled={loadingWeather}
+                            className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2.5 rounded-xl text-sm disabled:opacity-50"
+                          >
+                            {loadingWeather ? 'Updating…' : 'Update the lists with these details'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {!person.shared && (
                     <div className="rounded-xl bg-emerald-950/30 border border-emerald-800/60 p-4 space-y-3">
